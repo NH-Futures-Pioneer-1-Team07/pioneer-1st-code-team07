@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.data.vix import LatestVix, VixHistory
 from app.main import create_app
 from app.runners.service import BacktestRejected, LoadedData
 from strategy_base.models import Bar
@@ -35,6 +36,8 @@ MANIFEST = {
     "parameters": {"quantity": {"default": 1, "description": "수량"}},
 }
 START, END = date(2026, 10, 20), date(2026, 10, 23)
+# 테스트 데이터(FakeProbe)의 마지막 날 다음 날. 실제 날짜가 바뀌어도 결과가 같도록 고정한다.
+TODAY = date(2026, 10, 28)
 
 
 def day_bars(day):
@@ -85,6 +88,7 @@ def make_client(tmp_path):
         values = {"trading_env": "mock", "nh_app_key": "k", "nh_app_secret": "s",
                   "strategies_dir": strategies, "runs_dir": tmp_path / "runs"}
         app = create_app(Settings(**{**values, **settings_kwargs}))
+        app.state.backtests._today = lambda: TODAY
         app.state.backtests._loader_factory = lambda: loader
         app.state.backtests._probe_factory = lambda code, minutes: probe or FakeProbe()
         return TestClient(app), app.state.backtests
@@ -224,9 +228,8 @@ def test_잘못된_요청은_거부하고_실행_기록을_만들지_않는다(m
 
 def test_종료일이_오늘이면_거부한다(make_client):
     client, _ = make_client()
-    today = datetime.now().date().isoformat()
 
-    assert client.post("/api/backtests", json=body(end_date=today)).status_code == 422
+    assert client.post("/api/backtests", json=body(end_date=TODAY.isoformat())).status_code == 422
 
 
 def test_종목_정보가_모자란_전략은_거부한다(make_client):
@@ -473,6 +476,25 @@ def test_추가_봉_계열과_전날_봉_VIX_증거금을_전략에_전달한다
     assert rows[0]["bars"] == 3 and rows[0]["margin"] == 2500
     assert rows[0]["daily"] == 20  # 10/21 이전 일봉
     assert rows[0]["vix"] is not None
+
+
+def test_백테스트는_실행할_때_VIX를_받고_받지_못하면_저장된_값으로_끝까지_실행한다(make_client, monkeypatch):
+    client, service = make_client()
+
+    def run_events():
+        started = client.post("/api/backtests", json=body()).json()
+        service.join(10)
+        assert run_detail(client, started)["meta"]["status"] == "completed"
+        url = f"/api/runs/{started['strategy_id']}/{started['mode']}/{started['run_id']}/journal"
+        return [e for e in client.get(url, params={"kind": "event"}).json()["items"] if "vix_last_day" in e]
+
+    [failed] = run_events()  # 테스트에서는 FRED를 받지 못한다
+    assert failed["level"] == "warning" and failed["vix_last_day"]
+
+    fresh = LatestVix(VixHistory({date(2026, 10, 19): 21.5}))
+    monkeypatch.setattr("app.runners.service.latest_vix", lambda: fresh)
+    [received] = run_events()
+    assert received["level"] == "info" and received["vix_last_day"] == "2026-10-19"
 
 
 RANGED = {

@@ -12,7 +12,7 @@ from app.nh.client import NHClient
 from app.nh.domestic.quotes import fetch_minute_bars, fetch_quote
 from app.nh.errors import NHError
 from app.nh.overseas.quotes import fetch_minute_bars as fetch_overseas_minutes
-from app.data.vix import load as load_vix
+from app.data.vix import latest as latest_vix
 from app.records.store import RunRecorder, RunStore
 from app.runners.availability import (
     AvailableRange,
@@ -138,6 +138,7 @@ class BacktestService:
         loader_factory: Callable[[], DataLoader] | None = None,
         probe_factory: Callable[[str, int], ProbeSource] | None = None,
         daily_fetcher: DailyFetcher | None = None,
+        today: Callable[[], date] | None = None,
     ):
         self._settings = settings
         self._registry = registry
@@ -145,7 +146,8 @@ class BacktestService:
         self._loader_factory = loader_factory
         self._probe_factory = probe_factory
         self._daily_fetcher = daily_fetcher or nh_daily_fetcher(settings)
-        self._ranges = RangeCache(lambda: datetime.now(KST).date())
+        self._today = today or (lambda: datetime.now(KST).date())
+        self._ranges = RangeCache(lambda: self._today())
         self._lock = threading.Lock()
         self._current: dict[str, str] | None = None
         self._thread: threading.Thread | None = None
@@ -273,19 +275,21 @@ class BacktestService:
             self._thread.start()
             return dict(self._current)
 
-    def _extra_inputs(self, manifest: Manifest, instrument: Any, start: date) -> ExtraInputs:
+    def _extra_inputs(self, manifest: Manifest, instrument: Any, start: date, recorder: RunRecorder) -> ExtraInputs:
         series = {}
         if manifest.series:
-            bars = spread_daily_fetcher(self._daily_fetcher)(instrument, days_needed(start, datetime.now(KST).date()))
+            bars = spread_daily_fetcher(self._daily_fetcher)(instrument, days_needed(start, self._today()))
             series = {name: bars for name in manifest.series}
-        return ExtraInputs(series=series, vix=load_vix(), margin=instrument.margin)
+        vix = latest_vix()
+        recorder.record("event", **vix.event())
+        return ExtraInputs(series=series, vix=vix.history, margin=instrument.margin)
 
     def _validate_period(self, start: date, end: date, initial_capital: float) -> None:
         if initial_capital <= 0:
             raise BacktestRejected(422, "초기자금은 0보다 커야 합니다")
         if start > end:
             raise BacktestRejected(422, "시작일이 종료일보다 늦습니다")
-        if end >= datetime.now(KST).date():
+        if end >= self._today():
             raise BacktestRejected(422, "종료일은 오늘보다 이전이어야 합니다")
         if (end - start).days + 1 > MAX_DAYS:
             raise BacktestRejected(422, f"기간은 {MAX_DAYS}일 이하여야 합니다")
@@ -373,7 +377,7 @@ class BacktestService:
             warmup = loader(instrument.code or "", minutes, warmup_start(start, HISTORY_DAYS), start - timedelta(days=1), lambda done, total: None)
             extra["history"] = [bar for day in sorted(warmup.days) for bar in warmup.days[day]]
             extra["history_bars"] = manifest.history_bars
-        extra["extras"] = self._extra_inputs(manifest, instrument, start)
+        extra["extras"] = self._extra_inputs(manifest, instrument, start, recorder)
         engine = engine_type(
             registered.strategy_class(params),
             recorder,
