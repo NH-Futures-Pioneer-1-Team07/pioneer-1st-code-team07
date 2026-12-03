@@ -1,0 +1,97 @@
+"""SQLite 단일 파일 저장소 (§8)."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS market_daily (
+    date TEXT PRIMARY KEY,
+    spot_open REAL,
+    spot_close REAL
+);
+
+CREATE TABLE IF NOT EXISTS futures_daily (
+    date TEXT NOT NULL,
+    fut_code TEXT NOT NULL,
+    expiry TEXT,
+    open REAL,
+    close REAL,
+    PRIMARY KEY (date, fut_code)
+);
+
+CREATE TABLE IF NOT EXISTS gdelt_hourly (
+    ts_utc TEXT PRIMARY KEY,
+    tone REAL,
+    count REAL,
+    norm REAL,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS gdelt_chunks (
+    query TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    start_utc TEXT NOT NULL,
+    end_utc TEXT NOT NULL,
+    date_resolution TEXT,
+    row_count INTEGER,
+    raw_path TEXT,
+    fetched_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (query, mode, start_utc, end_utc)
+);
+
+CREATE TABLE IF NOT EXISTS fomc_docs (
+    doc_date TEXT PRIMARY KEY,
+    release_utc TEXT,
+    url TEXT,
+    text_hash TEXT,
+    text TEXT,
+    word_count INTEGER,
+    lm_count INTEGER,
+    lm_rate REAL,
+    delta_lm REAL
+);
+
+CREATE TABLE IF NOT EXISTS signals_daily (
+    date TEXT PRIMARY KEY,
+    sigma_prev REAL,
+    h_mkt REAL,
+    p_T REAL,
+    p_V REAL,
+    h_gdelt REAL,
+    h_cb REAL,
+    h_alt REAL,
+    h REAL,
+    N_target INTEGER,
+    flags TEXT
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    date TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    fut_code TEXT,
+    side TEXT,
+    qty INTEGER,
+    status TEXT,
+    fill_price REAL,
+    PRIMARY KEY (date, seq)
+);
+"""
+
+
+def connect(db_path: str | Path) -> sqlite3.Connection:
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    return conn
+
+
+def init_db(db_path: str | Path) -> sqlite3.Connection:
+    conn = connect(db_path)
+    conn.executescript(SCHEMA_SQL)
+    conn.commit()
+    return conn
