@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS futures_daily (
     expiry TEXT,
     open REAL,
     close REAL,
+    volume REAL,
     PRIMARY KEY (date, fut_code)
 );
 
@@ -76,15 +77,28 @@ CREATE TABLE IF NOT EXISTS fomc_lm_scores (
 CREATE TABLE IF NOT EXISTS signals_daily (
     date TEXT PRIMARY KEY,
     sigma_prev REAL,
+    sigma_target REAL,
     h_mkt REAL,
     p_T REAL,
     p_V REAL,
     h_gdelt REAL,
     h_cb REAL,
+    cb_doc_date TEXT,
+    cb_age INTEGER,
     h_alt REAL,
     h REAL,
     N_target INTEGER,
     flags TEXT
+);
+
+CREATE TABLE IF NOT EXISTS job_runs (
+    trade_date TEXT NOT NULL,
+    step TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running', 'ok', 'failed', 'skipped')),
+    started_at TEXT,
+    finished_at TEXT,
+    message TEXT,
+    PRIMARY KEY (trade_date, step)
 );
 
 CREATE TABLE IF NOT EXISTS orders (

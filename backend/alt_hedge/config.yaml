@@ -2,6 +2,14 @@
 db_path: data/alt_hedge.db
 raw_dir: data/raw
 
+# 현물: FinanceDataReader 일봉
+spot_symbol: "005930"
+spot_start: "2022-01-01"
+
+# 주식선물: NH선물 API 국내_차트(일)
+futures_underlying: "삼성전자"
+futures_start: "2022-01-01"
+
 # 시장 기본 헤지: 학습기간 고정 목표변동성 + 전일 EWMA
 ewma_lambda: 0.94
 train_start: "2023-01-01"
@@ -18,8 +26,11 @@ gdelt_backfill_reverse: true
 gdelt_tone_threshold: 0.75
 pct_window: 252
 
+# FOMC 성명서 수집 시작일 (2021년 마지막 FOMC 포함)
+fomc_start: "2021-12-01"
+
 # FOMC: LM 비율 증가분과 거래일 기준 반감기
-lm_version: null  # 신호 계산에 쓸 lm_versions.version (2022년 이전 공개 버전)
+lm_version: null  # 신호 계산에 쓸 lm_versions.version (2022년 이전 공개 버전, 백테스트·라이브 공통)
 cb_cap: 0.02
 cb_half_life_days: 5
 
