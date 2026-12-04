@@ -47,10 +47,30 @@ CREATE TABLE IF NOT EXISTS fomc_docs (
     url TEXT,
     text_hash TEXT,
     text TEXT,
-    word_count INTEGER,
+    word_count INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS lm_versions (
+    version TEXT PRIMARY KEY,
+    source_file TEXT,
+    file_hash TEXT,
+    loaded_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lm_words (
+    version TEXT NOT NULL REFERENCES lm_versions(version),
+    word TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('Negative', 'Uncertainty')),
+    PRIMARY KEY (version, word, category)
+);
+
+CREATE TABLE IF NOT EXISTS fomc_lm_scores (
+    doc_date TEXT NOT NULL REFERENCES fomc_docs(doc_date),
+    version TEXT NOT NULL REFERENCES lm_versions(version),
     lm_count INTEGER,
     lm_rate REAL,
-    delta_lm REAL
+    delta_lm REAL,
+    PRIMARY KEY (doc_date, version)
 );
 
 CREATE TABLE IF NOT EXISTS signals_daily (
