@@ -62,6 +62,11 @@ YEAR_HEADING_RE = re.compile(r"\b(\d{4}) FOMC Meetings\b")
 RELEASE_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*([ap])\.?\s*m\.?", re.IGNORECASE)
 STOP_PARAGRAPH_RE = re.compile(r"^(implementation note|for media inquiries)", re.IGNORECASE)
 SKIP_PARAGRAPH_RE = re.compile(r"^attachments?\b", re.IGNORECASE)
+# 표결 문단은 정책 내용이 아니라 위원 명단·표결 결과라서 채점 본문에서 뺀다.
+VOTE_PARAGRAPH_RE = re.compile(
+    r"^(voting (for|against)\b|the federal open market committee approved the following statement\b)",
+    re.IGNORECASE,
+)
 
 FetchFn = Callable[..., str]  # fetch(url, use_cache=bool) -> html
 
@@ -156,7 +161,7 @@ def extract_statement(html: str) -> tuple[str, tuple[int, int] | None]:
         )
         if STOP_PARAGRAPH_RE.match(text) or links_to_note:
             break
-        if SKIP_PARAGRAPH_RE.match(text):
+        if SKIP_PARAGRAPH_RE.match(text) or VOTE_PARAGRAPH_RE.match(text):
             continue
         paragraphs.append(text)
     if not paragraphs:

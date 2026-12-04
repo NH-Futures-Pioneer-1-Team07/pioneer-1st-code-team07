@@ -151,11 +151,16 @@ def test_parse_calendar_historical_page_includes_unscheduled() -> None:
 
 def test_extract_statement_body_and_release_time() -> None:
     html = statement_html(
-        ["Risks remain uncertain.", "Voting for the action were A; and B."],
+        [
+            "The Federal Open Market Committee approved the following statement for release by a 12 - 0 vote:",
+            "Risks remain uncertain.",
+            "Voting for the action were A; and B.",
+            "Voting against the action was C, who preferred to lower the target range.",
+        ],
         release="For release at 10:00 a.m. EST",
     )
     text, hm = fomc.extract_statement(html)
-    assert text == "Risks remain uncertain.\n\nVoting for the action were A; and B."
+    assert text == "Risks remain uncertain."
     assert hm == (10, 0)
     assert "media" not in text and "Implementation" not in text and "footer" not in text
 

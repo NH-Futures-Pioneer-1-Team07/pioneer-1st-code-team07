@@ -116,6 +116,7 @@ h_gdelt = (max(0, p_T - 0.75) / 0.25) × p_V
 
 ### 계산 공식 (비-LLM 정량 지표, 사전학습 오염 차단)
 - **사용 사전**: **2022년 이전 공개된 Loughran-McDonald(LM) 금융 사전** (`Negative` ∪ `Uncertainty` 합집합, 약 2,600단어, 무료)
+  - *채점 본문*: 성명서 문단 중 표결 문단(`Voting for/against ...`, `... approved the following statement ... vote`)은 위원 명단·표결 결과라서 제외한다
   - *단어 집계 규칙*: `Negative`와 `Uncertainty` 두 범주에 동시에 속한 단어만 1회로 처리(범주 중복 제거)하고, 성명서 본문 내 반복 출현은 **출현 횟수대로 집계** (400단어 중 8회 증가 ≈ +2%p와 일치)
   - *백테스트에서는 사전학습 미래정보 오염 차단을 위해 LLM 채점 및 Apel–Blix Grimaldi 사전을 제외하며, 미래정보 우려가 없는 실제 라이브 운용 단계에서의 LLM 채점 도입은 별도 검토*
 
