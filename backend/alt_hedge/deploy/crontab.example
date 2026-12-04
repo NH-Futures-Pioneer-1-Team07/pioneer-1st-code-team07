@@ -1,0 +1,8 @@
+# alt_hedge 일별 작업 crontab 예시 (`crontab -e`에 붙여 넣는다).
+# __REPO_DIR__를 저장소 절대 경로로 바꾼다.
+# cron은 시스템 시간대로 동작한다. 시스템 시간대가 Asia/Seoul이 아니면 CRON_TZ를 지원하는 cron(Linux cronie 등)에서 아래 줄을 쓰거나 시각을 환산한다.
+# CRON_TZ=Asia/Seoul
+# 분 시 일 월 요일(1-5 = 월~금)
+0 18 * * 1-5  /bin/bash __REPO_DIR__/backend/alt_hedge/deploy/run_job.sh prepare --retry-failed >> __REPO_DIR__/backend/alt_hedge/data/logs/cron-prepare.log 2>&1
+0 7  * * 1-5  /bin/bash __REPO_DIR__/backend/alt_hedge/deploy/run_job.sh prepare --retry-failed >> __REPO_DIR__/backend/alt_hedge/data/logs/cron-prepare.log 2>&1
+0 7  * * 1-5  /bin/bash __REPO_DIR__/backend/alt_hedge/deploy/run_job.sh morning >> __REPO_DIR__/backend/alt_hedge/data/logs/cron-morning.log 2>&1

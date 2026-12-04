@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  alt_hedge morning (spot 미완료 시, fomc, gdelt, signals): 평일 07:00 (시스템 시간대가 Asia/Seoul이라고 가정).
+  __REPO_DIR__를 저장소 절대 경로로 바꿔 설치한다. 설치 방법은 alt_hedge/README.md 참고.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.team07.althedge.morning</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO_DIR__/backend/alt_hedge/deploy/run_job.sh</string>
+    <string>morning</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>__REPO_DIR__/backend/alt_hedge/data/logs/launchd-morning.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO_DIR__/backend/alt_hedge/data/logs/launchd-morning.log</string>
+  <key>RunAtLoad</key>
+  <false/>
+</dict>
+</plist>
