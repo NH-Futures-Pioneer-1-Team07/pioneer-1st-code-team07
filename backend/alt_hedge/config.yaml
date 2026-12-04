@@ -30,7 +30,7 @@ pct_window: 252
 fomc_start: "2021-12-01"
 
 # FOMC: LM 비율 증가분과 거래일 기준 반감기
-lm_version: null  # 신호 계산에 쓸 lm_versions.version (2022년 이전 공개 버전, 백테스트·라이브 공통)
+lm_version: "LM_2020"  # 신호 계산에 쓸 lm_versions.version (2022년 이전 공개 버전, 백테스트·라이브 공통)
 cb_cap: 0.02
 cb_half_life_days: 5
 
