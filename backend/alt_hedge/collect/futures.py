@@ -28,6 +28,7 @@ from typing import Any, Iterable
 import exchange_calendars as xcals
 import pandas as pd
 
+from alt_hedge.collect.gdelt import EXTRA_KRX_HOLIDAYS
 from alt_hedge.collect.nh import DAILY_PATH, NHClient, NHError
 from alt_hedge.config import load_config
 from alt_hedge.db import init_db
@@ -71,6 +72,8 @@ def krx_calendar() -> Any:
 
 
 def is_session(d: date, calendar: Any | None = None) -> bool:
+    if d in EXTRA_KRX_HOLIDAYS:
+        return False
     cal = calendar or krx_calendar()
     return bool(cal.is_session(pd.Timestamp(d)))
 
@@ -80,7 +83,11 @@ def sessions_between(start: date, end: date, calendar: Any | None = None) -> lis
     if end < start:
         return []
     cal = calendar or krx_calendar()
-    return [ts.date() for ts in cal.sessions_in_range(pd.Timestamp(start), pd.Timestamp(end))]
+    return [
+        ts.date()
+        for ts in cal.sessions_in_range(pd.Timestamp(start), pd.Timestamp(end))
+        if ts.date() not in EXTRA_KRX_HOLIDAYS
+    ]
 
 
 # ---- 종목코드·만기 ----

@@ -2,7 +2,9 @@
 
 - mode=timelinevolraw: 시간별 삼성전자 언급 기사 수(value) + 전체 기사 수(norm)
 - mode=timelinetone:   시간별 평균 감성 톤(value, 음수일수록 부정)
-- 7일 청크 요청 → 1시간 해상도(date_resolution=hour)
+- 7일 청크 요청 → 1시간 해상도(date_resolution=hour). 1일 요청은 15분 해상도라 저장하지 않는다.
+- 시간봉은 시작 시각 라벨이다 (`22:00` 봉 = `22:00~23:00 UTC`, 2022-06 15분봉 합계로 실측 확인).
+  요청 `[S, E]`는 `S` 봉부터 `E` 봉까지 반환하며, `E` 봉에는 `E` 이후 1시간 자료가 들어 있다.
 - 레이트리밋(429) 및 비-JSON 응답 시 백오프 재시도(60, 120, 180, 240, 300, 300...초)
 - 라이브와 백필 모두 동일한 7일 요청 + I(T) 자르기 함수 사용
 """
@@ -355,6 +357,12 @@ def collect_window(
                 now_fn=now_fn,
             )
             resolution, rows = parse_gdelt_payload(mode, payload)
+            if rows and resolution != "hour":
+                # 시간봉 테이블에 15분봉 등이 섞이면 이후 시간봉과 중복 합산되므로 저장·수집 기록을 남기지 않는다.
+                raise GdeltError(
+                    f"GDELT {mode} 해상도 {resolution!r} (hour 아님): "
+                    f"{iso_utc(start_utc)} ~ {iso_utc(end_utc)}, 7일 길이로 요청해야 한다"
+                )
 
             raw_path_str: str | None = None
             if raw_dir is not None:
@@ -433,6 +441,7 @@ def generate_backfill_chunks(
     """`start_date`부터 `end_date`까지의 7일 청크 `(start_utc, end_utc)` 목록을 만든다.
 
     청크 경계를 `E(d)` (= 전날 22:00 UTC)에 맞춰 라이브와 동일한 시간 격자를 유지한다.
+    모든 청크는 `chunk_days` 길이이며, 남는 기간의 마지막 청크는 앞 청크와 겹치게 시작한다.
     """
     d_start = parse_date(start_date)
     d_end = parse_date(end_date)
@@ -446,7 +455,8 @@ def generate_backfill_chunks(
     step = timedelta(days=chunk_days)
     while cursor < final_end:
         nxt = min(cursor + step, final_end)
-        chunks.append((cursor, nxt))
+        # 마지막 청크도 7일 길이로 맞춘다 (짧은 요청은 15분 해상도로 응답됨). 겹치는 시간은 업서트로 덮어쓴다.
+        chunks.append((nxt - step, nxt))
         cursor = nxt
     return chunks
 
@@ -520,17 +530,21 @@ def backfill_gdelt(
     return stats
 
 
+# exchange_calendars XKRX에 아직 반영되지 않은 KRX 휴장일 (2026년 공휴일 재지정 제헌절)
+EXTRA_KRX_HOLIDAYS: frozenset[date] = frozenset({date(2026, 7, 17)})
+
+
 def get_krx_sessions(start_date: str | date, end_date: str | date) -> list[date]:
-    """`exchange_calendars` XKRX 기준 거래일 목록을 반환한다."""
+    """`exchange_calendars` XKRX 기준 거래일 목록에서 `EXTRA_KRX_HOLIDAYS`를 뺀 목록을 반환한다."""
     cal = xcals.get_calendar("XKRX")
     d_start = pd.Timestamp(parse_date(start_date))
     d_end = pd.Timestamp(parse_date(end_date))
     sessions = cal.sessions_in_range(d_start, d_end)
-    return [ts.date() for ts in sessions]
+    return [ts.date() for ts in sessions if ts.date() not in EXTRA_KRX_HOLIDAYS]
 
 
 def aggregate_interval_metrics(rows: Iterable[dict[str, Any]]) -> dict[str, float | int | None]:
-    """구간 I(T) = (E(T-1), E(T)] 내 시간별 행들로부터 cnt, nrm, tone, lvr를 계산한다 (§5.1).
+    """구간 I(T) = [E(T-1), E(T)) 내 시간별 행들로부터 cnt, nrm, tone, lvr를 계산한다 (§5.1).
 
     - cnt  = Σ_{i∈I} value_i                    (응답에 없는 시간은 0건)
     - nrm  = Σ_{i∈I, 응답에 있음} norm_i
@@ -576,6 +590,50 @@ def aggregate_interval_metrics(rows: Iterable[dict[str, Any]]) -> dict[str, floa
     }
 
 
+DAILY_METRIC_COLUMNS = [
+    "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt",
+]
+
+
+def _parse_iso_utc(ts: str) -> datetime:
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def load_fetched_coverage(conn: sqlite3.Connection) -> dict[str, list[tuple[datetime, datetime]]]:
+    """`gdelt_chunks`의 성공 수집 기록을 mode별로 병합한 `[start, end)` 구간 목록으로 반환한다."""
+    coverage: dict[str, list[tuple[datetime, datetime]]] = {}
+    for mode in MODES:
+        spans = sorted(
+            (_parse_iso_utc(r[0]), _parse_iso_utc(r[1]))
+            for r in conn.execute(
+                "SELECT start_utc, end_utc FROM gdelt_chunks WHERE mode = ?", (mode,)
+            ).fetchall()
+        )
+        merged: list[tuple[datetime, datetime]] = []
+        for s, e in spans:
+            if merged and s <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            else:
+                merged.append((s, e))
+        coverage[mode] = merged
+    return coverage
+
+
+def is_interval_covered(
+    coverage: dict[str, list[tuple[datetime, datetime]]],
+    start_utc: datetime,
+    end_utc: datetime,
+) -> bool:
+    """`[start_utc, end_utc)`의 모든 시간이 두 mode 모두의 성공 수집 구간에 포함되는지 확인한다.
+
+    시간봉 h는 `[h, h+1h)`를 뜻하므로 요청 `[S, E]`는 `S <= h`, `h + 1h <= E`인 봉만 덮는다.
+    """
+    for mode in MODES:
+        if not any(s <= start_utc and end_utc <= e for s, e in coverage.get(mode, [])):
+            return False
+    return True
+
+
 def compute_daily_gdelt_metrics(
     conn: sqlite3.Connection,
     start_date: str | date,
@@ -585,35 +643,61 @@ def compute_daily_gdelt_metrics(
     pct_window: int = 252,
     tone_threshold: float = 0.75,
 ) -> pd.DataFrame:
-    """DB의 시간별 자료로 거래일별 원본 지표와 `p_T`, `p_V`, `h_gdelt`를 계산한다."""
-    cal = xcals.get_calendar("XKRX")
+    """DB의 시간별 자료로 거래일별 원본 지표와 `p_T`, `p_V`, `h_gdelt`를 계산한다.
+
+    구간 `I(T) = [E(T-1), E(T))`이다.
+    GDELT 시간봉은 시작 시각 라벨이므로 `E(T)` 봉(`22:00~23:00 UTC`)은 컷오프 이후라 제외한다.
+    반환 열은 `DAILY_METRIC_COLUMNS` 순서다.
+
+    `status` 값:
+    - `ok`: `I(T)` 전체가 두 mode 모두 수집 성공(`gdelt_chunks`)으로 덮이고 `cnt > 0`
+    - `zero`: 전체가 덮였고 `cnt == 0` (tone 결측 → `p_T = 0.5`)
+    - `missing`: 한 시간이라도 두 mode 중 하나의 수집 기록이 없음.
+      `cnt`, `nrm`, `tone`, `lvr`는 NaN이라 백분위 이력에서 빠지고 `h_gdelt = 0`이다 (§5 GDELT 미수집).
+      `p_T`는 tone 결측 기본값 0.5, `p_V`는 NaN이다.
+
+    `hours_present`는 구간 안에서 `norm`이 있는 시간 수이며 `missing`에도 실제 값을 남긴다.
+    `ok`·`zero`라도 과거 유효 관측이 없으면 `p_V`, `h_gdelt`는 NaN일 수 있다.
+    """
     sessions = get_krx_sessions(start_date, end_date)
     if not sessions:
-        return pd.DataFrame(columns=["date", "cnt", "nrm", "tone", "lvr", "hours_present", "p_T", "p_V", "h_gdelt"])
+        return pd.DataFrame(columns=DAILY_METRIC_COLUMNS)
+    all_sessions = get_krx_sessions(sessions[0] - timedelta(days=20), sessions[-1])
+    prev_of = dict(zip(all_sessions[1:], all_sessions[:-1]))
 
+    coverage = load_fetched_coverage(conn)
     records: list[dict[str, Any]] = []
     for t_date in sessions:
-        prev_ts = cal.previous_session(pd.Timestamp(t_date))
-        prev_date = prev_ts.date()
-
-        e_prev = iso_utc(cutoff_utc_for_trade_date(prev_date, end_offset_hours))
-        e_curr = iso_utc(cutoff_utc_for_trade_date(t_date, end_offset_hours))
+        prev_date = prev_of[t_date]
+        e_prev_dt = cutoff_utc_for_trade_date(prev_date, end_offset_hours)
+        e_curr_dt = cutoff_utc_for_trade_date(t_date, end_offset_hours)
 
         rows = conn.execute(
             """
             SELECT ts_utc, tone, count, norm
             FROM gdelt_hourly
-            WHERE ts_utc > ? AND ts_utc <= ?
+            WHERE ts_utc >= ? AND ts_utc < ?
             ORDER BY ts_utc ASC
             """,
-            (e_prev, e_curr),
+            (iso_utc(e_prev_dt), iso_utc(e_curr_dt)),
         ).fetchall()
 
         m = aggregate_interval_metrics(rows)
-        records.append({"date": t_date.isoformat(), **m})
+        if not is_interval_covered(coverage, e_prev_dt, e_curr_dt):
+            status = "missing"
+            m.update(cnt=None, nrm=None, tone=None, lvr=None)
+        elif m["cnt"] > 0:
+            status = "ok"
+        else:
+            status = "zero"
+        records.append({"date": t_date.isoformat(), **m, "status": status})
 
     df = pd.DataFrame(records)
-    return compute_h_gdelt(df, window=pct_window, tone_threshold=tone_threshold)
+    for col in ("cnt", "nrm", "tone", "lvr"):
+        df[col] = df[col].astype(float)
+    out = compute_h_gdelt(df, window=pct_window, tone_threshold=tone_threshold)
+    out.loc[out["status"] == "missing", "h_gdelt"] = 0.0
+    return out[DAILY_METRIC_COLUMNS]
 
 
 def _build_cli() -> argparse.ArgumentParser:

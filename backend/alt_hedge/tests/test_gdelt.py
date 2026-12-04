@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -258,25 +258,27 @@ def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
     assert out.loc[2, "p_V"] == 1.0
     assert out.loc[2, "h_gdelt"] == 1.0
 
-    # DB 기반 XKRX 구간 (E(T-1), E(T)] 경계 테스트
-    # 2026-11-30(월)의 직전 거래일은 2026-11-27(금) → I(2026-11-30) = (2026-11-26 22:00Z, 2026-11-29 22:00Z] (72시간)
+    # DB 기반 XKRX 구간 [E(T-1), E(T)) 경계 테스트 (시간봉은 시작 시각 라벨)
+    # 2026-11-30(월)의 직전 거래일은 2026-11-27(금) → I(2026-11-30) = [2026-11-26 22:00Z, 2026-11-29 22:00Z) (72시간)
     conn = init_db(tmp_path / "daily.db")
+    mark_fetched(conn, "2026-11-26T22:00:00Z", "2026-11-29T22:00:00Z")
     upsert_gdelt_rows(
         conn,
         "timelinevolraw",
         [
-            {"ts_utc": "2026-11-26T22:00:00Z", "count": 999.0, "norm": 1000.0},  # 제외 (왼쪽 열림)
-            {"ts_utc": "2026-11-27T00:00:00Z", "count": 10.0, "norm": 10000.0},  # 포함
-            {"ts_utc": "2026-11-29T22:00:00Z", "count": 20.0, "norm": 20000.0},  # 포함 (오른쪽 닫힘)
-            {"ts_utc": "2026-11-29T23:00:00Z", "count": 500.0, "norm": 1000.0},  # 제외 (다음 거래일)
+            {"ts_utc": "2026-11-26T21:00:00Z", "count": 999.0, "norm": 1000.0},  # 제외 (이전 거래일)
+            {"ts_utc": "2026-11-26T22:00:00Z", "count": 10.0, "norm": 10000.0},  # 포함 (왼쪽 닫힘)
+            {"ts_utc": "2026-11-29T21:00:00Z", "count": 20.0, "norm": 20000.0},  # 포함 (21:00~22:00 UTC)
+            {"ts_utc": "2026-11-29T22:00:00Z", "count": 500.0, "norm": 1000.0},  # 제외 (22:00~23:00 UTC, 컷오프 이후)
         ],
     )
     upsert_gdelt_rows(
         conn,
         "timelinetone",
         [
-            {"ts_utc": "2026-11-27T00:00:00Z", "tone": -1.0},
-            {"ts_utc": "2026-11-29T22:00:00Z", "tone": -4.0},
+            {"ts_utc": "2026-11-26T22:00:00Z", "tone": -1.0},
+            {"ts_utc": "2026-11-29T21:00:00Z", "tone": -4.0},
+            {"ts_utc": "2026-11-29T22:00:00Z", "tone": 9.0},
         ],
     )
     conn.commit()
@@ -285,26 +287,71 @@ def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
     assert daily_df.loc[0, "cnt"] == 30.0
     assert daily_df.loc[0, "nrm"] == 30000.0
     assert math.isclose(daily_df.loc[0, "tone"], (-1.0 * 10.0 + -4.0 * 20.0) / 30.0)
-    assert list(daily_df.columns) == ["date", "cnt", "nrm", "tone", "lvr", "hours_present", "p_T", "p_V", "h_gdelt"]
+    assert list(daily_df.columns) == [
+        "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt",
+    ]
     assert daily_df.loc[0, "hours_present"] == 2
+    assert daily_df.loc[0, "status"] == "ok"
     assert daily_df.loc[0, ["p_T", "p_V", "h_gdelt"]].isna().all()
     conn.close()
+
+
+def mark_fetched(conn, start_utc: str, end_utc: str, modes=gdelt.MODES) -> None:
+    for mode in modes:
+        conn.execute(
+            "INSERT INTO gdelt_chunks (query, mode, start_utc, end_utc, date_resolution, row_count)"
+            " VALUES ('q', ?, ?, ?, 'hour', 0)",
+            (mode, start_utc, end_utc),
+        )
+    conn.commit()
+
+
+def test_interval_coverage_union_and_both_modes(tmp_path: Path) -> None:
+    conn = init_db(tmp_path / "cov.db")
+    try:
+        # 인접한 두 청크는 이어 붙여 하나의 구간으로 본다.
+        mark_fetched(conn, "2026-11-20T22:00:00Z", "2026-11-27T22:00:00Z")
+        mark_fetched(conn, "2026-11-27T22:00:00Z", "2026-12-01T22:00:00Z")
+        mark_fetched(conn, "2026-12-01T22:00:00Z", "2026-12-02T22:00:00Z", modes=("timelinevolraw",))
+        cov = gdelt.load_fetched_coverage(conn)
+        assert gdelt.is_interval_covered(
+            cov, datetime(2026, 11, 26, 22, tzinfo=UTC), datetime(2026, 11, 29, 22, tzinfo=UTC)
+        )
+        # 청크 경계를 넘는 구간도 덮인다.
+        assert gdelt.is_interval_covered(
+            cov, datetime(2026, 11, 20, 22, tzinfo=UTC), datetime(2026, 12, 1, 22, tzinfo=UTC)
+        )
+        # tone 기록이 없는 구간, 수집 범위 밖으로 1시간 넘어가는 구간은 미수집이다.
+        assert not gdelt.is_interval_covered(
+            cov, datetime(2026, 12, 1, 22, tzinfo=UTC), datetime(2026, 12, 2, 22, tzinfo=UTC)
+        )
+        assert not gdelt.is_interval_covered(
+            cov, datetime(2026, 11, 20, 21, tzinfo=UTC), datetime(2026, 11, 21, 22, tzinfo=UTC)
+        )
+    finally:
+        conn.close()
 
 
 def test_daily_metrics_zero_articles_vs_not_collected(tmp_path: Path) -> None:
     conn = init_db(tmp_path / "missing.db")
     try:
+        # I(11-30) = [11-26 22Z, 11-29 22Z), I(12-01) = [11-29 22Z, 11-30 22Z), I(12-02) = [11-30 22Z, 12-01 22Z)
+        mark_fetched(conn, "2026-11-26T22:00:00Z", "2026-11-30T22:00:00Z")
+        # 12-02 구간은 volraw만 성공하고 tone은 실패했다.
+        mark_fetched(conn, "2026-11-30T22:00:00Z", "2026-12-01T22:00:00Z", modes=("timelinevolraw",))
         upsert_gdelt_rows(conn, "timelinevolraw", [
-            {"ts_utc": "2026-11-29T22:00:00Z", "count": 10.0, "norm": 10000.0},
-            {"ts_utc": "2026-11-30T22:00:00Z", "count": 0.0, "norm": 10000.0},
+            {"ts_utc": "2026-11-29T21:00:00Z", "count": 10.0, "norm": 10000.0},
+            {"ts_utc": "2026-11-30T21:00:00Z", "count": 0.0, "norm": 10000.0},
+            {"ts_utc": "2026-12-01T21:00:00Z", "count": 50.0, "norm": 10000.0},
         ])
         upsert_gdelt_rows(conn, "timelinetone", [
-            {"ts_utc": "2026-11-29T22:00:00Z", "tone": -1.0},
+            {"ts_utc": "2026-11-29T21:00:00Z", "tone": -1.0},
         ])
-        daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-02").set_index("date")
+        daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-03").set_index("date")
+        assert list(daily["status"]) == ["ok", "zero", "missing", "missing"]
+
         zero = daily.loc["2026-12-01"]
-        missing = daily.loc["2026-12-02"]
-        assert zero["cnt"] == missing["cnt"] == 0.0
+        assert zero["cnt"] == 0.0
         assert zero["hours_present"] == 1
         assert zero["nrm"] == 10000.0
         assert zero["lvr"] == pytest.approx(math.log(1.0 / 10000.0))
@@ -312,9 +359,42 @@ def test_daily_metrics_zero_articles_vs_not_collected(tmp_path: Path) -> None:
         assert zero["p_T"] == 0.5
         assert zero["p_V"] == 0.0
         assert zero["h_gdelt"] == 0.0
+
+        # 일부 mode만 수집된 날: 시간봉이 있어도 지표는 NaN, h_gdelt = 0
+        partial = daily.loc["2026-12-02"]
+        assert partial["hours_present"] == 1
+        assert partial[["cnt", "nrm", "tone", "lvr", "p_V"]].isna().all()
+        assert partial["p_T"] == 0.5
+        assert partial["h_gdelt"] == 0.0
+
+        # 수집 기록이 전혀 없는 날
+        missing = daily.loc["2026-12-03"]
         assert missing["hours_present"] == 0
-        assert missing[["nrm", "tone", "lvr", "p_V", "h_gdelt"]].isna().all()
-        assert missing["p_T"] == 0.5
+        assert missing[["cnt", "nrm", "tone", "lvr", "p_V"]].isna().all()
+        assert missing["h_gdelt"] == 0.0
+    finally:
+        conn.close()
+
+
+def test_daily_metrics_missing_excluded_from_history(tmp_path: Path) -> None:
+    conn = init_db(tmp_path / "history.db")
+    try:
+        # 11-30, 12-02 구간만 수집. 12-01 구간(11-29 22Z~11-30 22Z)은 미수집이지만 큰 값이 남아 있다.
+        mark_fetched(conn, "2026-11-26T22:00:00Z", "2026-11-29T22:00:00Z")
+        mark_fetched(conn, "2026-11-30T22:00:00Z", "2026-12-01T22:00:00Z")
+        for ts, count, tone in [
+            ("2026-11-29T21:00:00Z", 10.0, -1.0),
+            ("2026-11-30T21:00:00Z", 9999.0, -9.0),
+            ("2026-12-01T21:00:00Z", 20.0, -2.0),
+        ]:
+            upsert_gdelt_rows(conn, "timelinevolraw", [{"ts_utc": ts, "count": count, "norm": 10000.0}])
+            upsert_gdelt_rows(conn, "timelinetone", [{"ts_utc": ts, "tone": tone}])
+        daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-02").set_index("date")
+        assert list(daily["status"]) == ["ok", "missing", "ok"]
+        # 미수집일 값이 이력에 들어갔다면 p_V = 0.5, p_T = 0.5가 된다.
+        assert daily.loc["2026-12-02", "p_V"] == 1.0
+        assert daily.loc["2026-12-02", "p_T"] == 1.0
+        assert daily.loc["2026-12-02", "h_gdelt"] == 1.0
     finally:
         conn.close()
 
@@ -334,10 +414,11 @@ def test_daily_metrics_empty_columns_match_nonempty(tmp_path: Path) -> None:
 def test_daily_metrics_window_and_tone_threshold(tmp_path, window, threshold, expected) -> None:
     conn = init_db(tmp_path / "threshold.db")
     try:
+        mark_fetched(conn, "2026-11-26T22:00:00Z", "2026-12-01T22:00:00Z")
         for ts, count, tone in [
-            ("2026-11-29T22:00:00Z", 10.0, -1.0),
-            ("2026-11-30T22:00:00Z", 20.0, -3.0),
-            ("2026-12-01T22:00:00Z", 30.0, -2.0),
+            ("2026-11-29T21:00:00Z", 10.0, -1.0),
+            ("2026-11-30T21:00:00Z", 20.0, -3.0),
+            ("2026-12-01T21:00:00Z", 30.0, -2.0),
         ]:
             upsert_gdelt_rows(conn, "timelinevolraw", [{"ts_utc": ts, "count": count, "norm": 10000.0}])
             upsert_gdelt_rows(conn, "timelinetone", [{"ts_utc": ts, "tone": tone}])
@@ -352,6 +433,34 @@ def test_backfill_chunks_generation() -> None:
     assert len(chunks) == 3
     assert chunks[0][0] == datetime(2026, 10, 30, 22, 0, tzinfo=UTC)
     assert chunks[-1][1] == datetime(2026, 11, 14, 22, 0, tzinfo=UTC)
+    # 마지막 청크도 7일 길이로 앞 청크와 겹친다 (짧은 요청은 15분 해상도).
+    assert all(end - start == timedelta(days=7) for start, end in chunks)
+    assert chunks[-1][0] == datetime(2026, 11, 7, 22, 0, tzinfo=UTC)
+
+
+def test_collect_window_rejects_non_hour_resolution(tmp_path: Path) -> None:
+    conn = init_db(tmp_path / "res.db")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "query_details": {"date_resolution": "15m"},
+            "timeline": [{"data": [{"date": "20261202T221500Z", "value": 1, "norm": 100}]}],
+        })
+
+    try:
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(gdelt.GdeltError, match="15m"):
+                collect_window(
+                    conn,
+                    datetime(2026, 12, 2, 0, tzinfo=UTC),
+                    datetime(2026, 12, 2, 23, tzinfo=UTC),
+                    client=client,
+                    rate_limiter=RateLimiter(0.0),
+                )
+        assert conn.execute("SELECT COUNT(*) FROM gdelt_hourly").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM gdelt_chunks").fetchone()[0] == 0
+    finally:
+        conn.close()
 
 
 @pytest.mark.parametrize("cfg,reverse,expected_reverse", [
@@ -435,3 +544,11 @@ def test_metrics_cli_passes_config(tmp_path, monkeypatch, cfg_extra, window, thr
         "start": "2026-11-30", "end": "2026-12-02", "end_offset_hours": 1,
         "pct_window": window, "tone_threshold": threshold,
     }
+
+
+def test_extra_krx_holiday_excluded():
+    from alt_hedge.collect.gdelt import get_krx_sessions
+
+    sessions = get_krx_sessions("2026-07-15", "2026-07-21")
+    assert date(2026, 7, 17) not in sessions
+    assert date(2026, 7, 16) in sessions and date(2026, 7, 20) in sessions
