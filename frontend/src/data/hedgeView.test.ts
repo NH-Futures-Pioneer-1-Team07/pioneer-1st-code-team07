@@ -82,12 +82,12 @@ test("기간 선택은 마지막 날짜에서 거슬러 시작일을 잡는다",
   assert.deepEqual(filterRange([], "3M"), []);
 });
 
-test("학습·검증 구간은 보이는 행의 날짜로 자른다", () => {
+test("기준 설정·적용 구간은 보이는 행의 날짜로 자른다", () => {
   const params = { train_start: "2023-01-01", train_end: "2024-12-31" };
   const rows = [row("2022-12-29"), row("2023-01-02"), row("2024-12-30"), row("2025-01-02"), row("2026-12-04")];
   assert.deepEqual(periodBands(rows, params), [
-    { id: "train", label: "학습", x1: "2023-01-02", x2: "2024-12-30" },
-    { id: "validation", label: "검증", x1: "2025-01-02", x2: "2026-12-04" },
+    { id: "train", label: "기준 설정", x1: "2023-01-02", x2: "2024-12-30" },
+    { id: "validation", label: "적용", x1: "2025-01-02", x2: "2026-12-04" },
   ]);
   assert.deepEqual(periodBands([row("2026-01-02")], params).map((band) => band.id), ["validation"]);
 });
@@ -127,7 +127,7 @@ test("작업 이력은 거래일별로 묶고 단계를 수집 순서로 정렬�
   );
 });
 
-test("백테스트 지표는 학습·검증·전체, 전략 목록 순서로 묶는다", () => {
+test("백테스트 지표는 기준 설정·적용·전체, 전략 목록 순서로 묶는다", () => {
   const metric = (period: string, strategy: string) => ({ period, strategy }) as HedgeBacktest["metrics"][number];
   const backtest = {
     strategies: [{ id: "strategy", label: "전략" }, { id: "no_hedge", label: "무헤지" }],

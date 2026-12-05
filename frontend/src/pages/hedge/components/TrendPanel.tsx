@@ -29,7 +29,7 @@ export default function TrendPanel({ rows, params }: { rows: HedgeSignalRow[]; p
         <header>
           <div>
             <h3>헤지비율 h = max(h_mkt, h_alt)</h3>
-            <p>노란 선이 두 경보 중 큰 값입니다. 학습({params.train_start.slice(0, 7)}~{params.train_end.slice(0, 7)})·검증 구간을 옅게 칠했습니다.</p>
+            <p>노란 선이 두 경보 중 큰 값입니다. 기준 설정({params.train_start.slice(0, 7)}~{params.train_end.slice(0, 7)}, σ_target 계산)·적용 구간을 옅게 칠했습니다.</p>
           </div>
         </header>
         <TimeChart rows={rows} series={ratioSeries} label="h, h_mkt, h_alt 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={bands} />

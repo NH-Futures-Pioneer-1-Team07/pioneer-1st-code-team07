@@ -111,14 +111,14 @@ export interface PeriodBand {
   x2: string;
 }
 
-/** 차트에 칠할 학습·검증 구간. 화면에 보이는 행의 첫날·마지막 날로 잘라 차트 축에 있는 날짜만 쓴다. */
+/** 차트에 칠할 기준 설정·적용 구간. 화면에 보이는 행의 첫날·마지막 날로 잘라 차트 축에 있는 날짜만 쓴다. */
 export function periodBands(rows: { date: string }[], params: Pick<HedgeParams, "train_start" | "train_end">): PeriodBand[] {
   const bands: PeriodBand[] = [];
   const train = rows.filter((row) => row.date >= params.train_start && row.date <= params.train_end);
   const validation = rows.filter((row) => row.date > params.train_end);
-  if (train.length > 0) bands.push({ id: "train", label: "학습", x1: train[0].date, x2: train[train.length - 1].date });
+  if (train.length > 0) bands.push({ id: "train", label: "기준 설정", x1: train[0].date, x2: train[train.length - 1].date });
   if (validation.length > 0)
-    bands.push({ id: "validation", label: "검증", x1: validation[0].date, x2: validation[validation.length - 1].date });
+    bands.push({ id: "validation", label: "적용", x1: validation[0].date, x2: validation[validation.length - 1].date });
   return bands;
 }
 
@@ -188,7 +188,7 @@ export function freshnessItems(overview: HedgeOverview) {
   ];
 }
 
-const PERIOD_LABELS: Record<string, string> = { train: "학습", validation: "검증", full: "전체" };
+const PERIOD_LABELS: Record<string, string> = { train: "기준 설정 구간", validation: "적용 구간", full: "전체" };
 export const periodLabel = (period: string) => PERIOD_LABELS[period] ?? period;
 export const PERIOD_ORDER = ["train", "validation", "full"];
 

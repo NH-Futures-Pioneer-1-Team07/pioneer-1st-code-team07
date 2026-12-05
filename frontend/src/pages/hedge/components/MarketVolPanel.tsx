@@ -30,7 +30,7 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
           <code>
             v[t-1] = {params.ewma_lambda} × v[t-2] + {(1 - params.ewma_lambda).toFixed(2)} × r[t-1]², σ = √(252 × v[t-1])
           </code>
-          <code>σ_target = √252 × stdev({params.train_start.slice(0, 4)}~{params.train_end.slice(0, 4)} 일수익률), 학습기간으로 고정</code>
+          <code>σ_target = √252 × stdev({params.train_start.slice(0, 4)}~{params.train_end.slice(0, 4)} 일수익률), 기준 설정 구간으로 고정</code>
           <code>
             h_mkt = clip(1 − σ_target / σ, 0, 1)
             {latest ? ` = clip(1 − ${fixed(latest.sigma_target)} / ${fixed(latest.sigma_prev)}, 0, 1) = ${fixed(latest.h_mkt)}` : ""}

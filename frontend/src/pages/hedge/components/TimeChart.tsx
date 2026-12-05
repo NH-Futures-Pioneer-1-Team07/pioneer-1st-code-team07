@@ -18,7 +18,7 @@ export interface TimeSeries<T> {
 const BAND_FILL: Record<PeriodBand["id"], string> = { train: "#5795ff", validation: "#49c99b" };
 const shortDay = (day: string) => day.slice(2).replaceAll("-", ".");
 
-/** 날짜 축 공통 차트. 학습·검증 구간을 옅게 칠하고 기준선을 그린다. */
+/** 날짜 축 공통 차트. 기준 설정·적용 구간을 옅게 칠하고 기준선을 그린다. */
 export default function TimeChart<T extends { date: string }>({
   rows,
   series,
