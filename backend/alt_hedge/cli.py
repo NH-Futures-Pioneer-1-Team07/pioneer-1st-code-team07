@@ -83,9 +83,7 @@ def backfill_source(conn, cfg: dict[str, Any], source: str, start: str | None, e
         cont = res["continuous"]
         return {"contracts": res["contracts"], "cont_stored": cont.get("stored"), "cont_fetched": cont.get("fetched")}
     if source == "gdelt":
-        if cfg.get("gdelt_history_source") == "gkg":
-            return gdelt_mod.backfill_gkg(conn, s, end, cfg, max_chunks=args.gdelt_max_chunks)
-        return gdelt_mod.backfill_gdelt(conn, s, end, cfg, max_chunks=args.gdelt_max_chunks)
+        return gdelt_mod.backfill_gkg(conn, s, end, cfg, max_chunks=args.gdelt_max_chunks)
     raise ValueError(source)
 
 
@@ -136,7 +134,6 @@ def coverage_rows(conn, cfg: dict[str, Any], start: str, end: str) -> list[dict[
         end_offset_hours=int(cfg.get("gdelt_end_offset_hours", 1)),
         pct_window=int(cfg.get("pct_window", 252)),
         tone_threshold=float(cfg.get("gdelt_tone_threshold", 0.75)),
-        source=cfg.get("gdelt_history_source", "doc"),
     )
     gd_status = {str(r["date"])[:10]: str(r["status"]) for r in gd.to_dict("records")} if not gd.empty else {}
     docs = pipeline._load_fomc(conn, str(cfg.get("lm_version") or ""))
@@ -184,8 +181,7 @@ def summarize_coverage(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def cmd_coverage(conn, cfg: dict[str, Any], args: argparse.Namespace) -> int:
-    source = args.gdelt_source or cfg.get("gdelt_history_source", "doc")
-    rows = coverage_rows(conn, {**cfg, "gdelt_history_source": source}, args.start, args.end)
+    rows = coverage_rows(conn, cfg, args.start, args.end)
     if not args.summary_only:
         print(f"{'date':<10}  {'spot':<4}  {'futures':<7}  {'gdelt':<7}  {'fomc':<11}  signals")
         for r in rows:
@@ -257,7 +253,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start", required=True)
     p.add_argument("--end", required=True)
     p.add_argument("--summary-only", action="store_true", help="결측 요약만 출력")
-    p.add_argument("--gdelt-source", choices=gdelt_mod.HISTORY_SOURCES)
 
     p = sub.add_parser("status", help="거래일 T의 job_runs 출력")
     p.add_argument("--date", required=True)

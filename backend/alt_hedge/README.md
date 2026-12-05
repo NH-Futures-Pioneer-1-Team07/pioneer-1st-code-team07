@@ -70,9 +70,9 @@ DOC API의 5년 시간봉 수집이 마감에 맞지 않아 백테스트 백필�
 ```powershell
 $env:PYTHONPATH = "."
 uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.collect.gdelt import-gkg <CSV 경로>
-uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.collect.gdelt metrics --source gkg --start 2026-11-24 --end 2026-11-30
-uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli coverage --gdelt-source gkg --start 2023-01-02 --end 2026-11-30 --summary-only
-uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.pipeline run --gdelt-source gkg --start 2023-01-02 --end 2026-11-30
+uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.collect.gdelt metrics --start 2026-11-24 --end 2026-11-30
+uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli coverage --start 2023-01-02 --end 2026-11-30 --summary-only
+uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.pipeline run --start 2023-01-02 --end 2026-11-30
 uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.backtest run
 ```
 
@@ -90,7 +90,7 @@ $env:GDELT_BIGQUERY_PROJECT = "gdelt-hedge-test"
 uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli daily --phase morning
 ```
 
-장전 작업은 백필에 사용한 SQL에 조회 범위를 바인딩한다. 쿼리당 기본 스캔 상한은 1 GiB이며, 미완료 또는 일시 오류는 15분 간격으로 최대 3회 시도한다. 장전에는 모든 시간봉의 `norm`과 마지막 시간봉의 15분 배치 4개를 확인한다. 08:00 KST 전에 받아 적재한 결과의 수집 시각, BigQuery 작업 ID, 시간봉 수를 `job_runs`에 남긴다. DOC 2.0 호환 수집이 필요한 경우 별도 설정에서 `gdelt_history_source: doc`을 지정한다.
+장전 작업은 백필에 사용한 SQL에 조회 범위를 바인딩한다. 쿼리당 기본 스캔 상한은 1 GiB이며, 미완료 또는 일시 오류는 15분 간격으로 최대 3회 시도한다. 장전에는 모든 시간봉의 `norm`과 마지막 시간봉의 15분 배치 4개를 확인한다. 08:00 KST 전에 받아 적재한 결과의 수집 시각, BigQuery 작업 ID, 시간봉 수를 `job_runs`에 남긴다.
 
 ## 일별 운영
 
@@ -179,7 +179,7 @@ cron 제거는 `crontab -e`에서 해당 세 줄을 지운다.
 | 경로 | 내용 |
 |---|---|
 | `data/alt_hedge.db` | SQLite 단일 파일 (`config.yaml`의 `db_path`) |
-| `data/raw/` | FOMC HTML·GDELT JSON 원본 캐시 |
+| `data/raw/` | FOMC HTML 원본 캐시 |
 | `data/lm/` | LM Master Dictionary CSV |
 | `data/logs/` | 일별 작업·launchd·cron 로그 |
 | `data/jobs.lock` | 일별 작업 잠금 파일 |

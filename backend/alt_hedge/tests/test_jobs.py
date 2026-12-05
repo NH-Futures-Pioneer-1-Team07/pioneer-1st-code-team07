@@ -24,6 +24,12 @@ def conn(tmp_path):
     c.close()
 
 
+@pytest.fixture(autouse=True)
+def before_deadline(monkeypatch):
+    """기본 시각을 T 장전 수집 마감(08:00 KST) 이전으로 고정한다."""
+    monkeypatch.setattr(jobs, "now_kst", lambda: datetime(2025, 3, 5, 7, 0, tzinfo=jobs.KST))
+
+
 @pytest.fixture()
 def cfg(tmp_path):
     return {"db_path": str(tmp_path / "t.db"), "raw_dir": str(tmp_path / "raw"), "lm_version": "test"}
@@ -92,7 +98,8 @@ def test_retry_failed_runs_only_not_ok(conn, cfg):
     jobs.run_job(conn, cfg, T, step_funcs=Recorder(fail={"futures", "gdelt"}).funcs())
     rec = Recorder()
     res = jobs.run_job(conn, cfg, T, retry_failed=True, step_funcs=rec.funcs())
-    assert rec.calls == ["futures", "gdelt"]
+    # GKG를 다시 받으면 신호도 다시 계산한다.
+    assert rec.calls == ["futures", "gdelt", "signals"]
     assert jobs.exit_code(res) == 0
     assert _statuses(conn) == {s: "ok" for s in jobs.STEPS}
     rec.calls.clear()
@@ -101,7 +108,6 @@ def test_retry_failed_runs_only_not_ok(conn, cfg):
 
 
 def test_gkg_retry_recomputes_fallback_signal_but_preserves_it_after_deadline(conn, cfg, monkeypatch):
-    cfg["gdelt_history_source"] = "gkg"
     monkeypatch.setattr(jobs, "now_kst", lambda: datetime(2025, 3, 5, 7, 10, tzinfo=jobs.KST))
     jobs.run_job(conn, cfg, T, phase="morning", step_funcs=Recorder(fail={"gdelt"}).funcs())
     recorder = Recorder()
@@ -116,7 +122,6 @@ def test_gkg_retry_recomputes_fallback_signal_but_preserves_it_after_deadline(co
 
 
 def test_gkg_signal_requires_timely_source_receipt(conn, cfg, monkeypatch):
-    cfg["gdelt_history_source"] = "gkg"
     observed = []
 
     def run(db, start, end, run_cfg):
@@ -134,7 +139,6 @@ def test_gkg_signal_requires_timely_source_receipt(conn, cfg, monkeypatch):
 
 
 def test_gkg_rerun_that_passes_deadline_keeps_prior_decision(conn, cfg, monkeypatch):
-    cfg["gdelt_history_source"] = "gkg"
     now = datetime(2025, 3, 5, 7, 55, tzinfo=jobs.KST)
     monkeypatch.setattr(jobs, "now_kst", lambda: now)
     original = Recorder(fail={"gdelt"})
@@ -213,25 +217,13 @@ def test_step_gdelt_failure_and_deadline(conn, cfg, monkeypatch):
 
     def fake_collect(c, t, cf, *, enforce_deadline=True, **kw):
         seen["deadline"] = enforce_deadline
-        raise gdelt_mod.GdeltDeadlineExceeded("deadline")
+        raise gdelt_mod.GdeltError("deadline")
 
     monkeypatch.setattr(gdelt_mod, "collect_for_trade_date", fake_collect)
     res = jobs.run_job(conn, cfg, T, only="gdelt")
     assert res == {"gdelt": "failed"} and seen["deadline"] is True
     jobs.run_job(conn, cfg, T, only="gdelt", force=True)
     assert seen["deadline"] is False
-
-
-def test_step_gdelt_missing_coverage_is_failed(conn, cfg, monkeypatch):
-    monkeypatch.setattr(gdelt_mod, "collect_for_trade_date", lambda *a, **k: {"timelinevolraw": {"row_count": 0}})
-    monkeypatch.setattr(
-        gdelt_mod, "compute_daily_gdelt_metrics", lambda *a, **k: pd.DataFrame([{"date": T, "status": "missing"}])
-    )
-    assert jobs.run_job(conn, cfg, T, only="gdelt") == {"gdelt": "failed"}
-    monkeypatch.setattr(
-        gdelt_mod, "compute_daily_gdelt_metrics", lambda *a, **k: pd.DataFrame([{"date": T, "status": "ok"}])
-    )
-    assert jobs.run_job(conn, cfg, T, only="gdelt") == {"gdelt": "ok"}
 
 
 def test_signals_runs_after_failed_collectors(conn, cfg, monkeypatch):
@@ -261,7 +253,7 @@ def test_cli_daily_exit_code_and_log(tmp_path, monkeypatch):
     assert cli.main(["--config", str(cfg_path), "daily", "--date", T, "--retry-failed", "--only", "gdelt"]) == 1
     rec.fail.clear()
     assert cli.main(["--config", str(cfg_path), "daily", "--date", T, "--retry-failed"]) == 0
-    assert rec.calls[-2:] == ["futures", "gdelt"]
+    assert rec.calls[-3:] == ["futures", "gdelt", "signals"]
 
 
 def test_job_lock_releases_after_use(tmp_path):

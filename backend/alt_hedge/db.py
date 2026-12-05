@@ -22,25 +22,9 @@ CREATE TABLE IF NOT EXISTS futures_daily (
     PRIMARY KEY (date, fut_code)
 );
 
-CREATE TABLE IF NOT EXISTS gdelt_hourly (
-    ts_utc TEXT PRIMARY KEY,
-    tone REAL,
-    count REAL,
-    norm REAL,
-    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS gdelt_chunks (
-    query TEXT NOT NULL,
-    mode TEXT NOT NULL,
-    start_utc TEXT NOT NULL,
-    end_utc TEXT NOT NULL,
-    date_resolution TEXT,
-    row_count INTEGER,
-    raw_path TEXT,
-    fetched_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (query, mode, start_utc, end_utc)
-);
+-- 제거한 GDELT DOC API 수집 테이블
+DROP TABLE IF EXISTS gdelt_hourly;
+DROP TABLE IF EXISTS gdelt_chunks;
 
 CREATE TABLE IF NOT EXISTS gdelt_gkg_hourly (
     ts_utc TEXT PRIMARY KEY,

@@ -16,16 +16,12 @@ train_start: "2023-01-01"
 train_end: "2024-12-31"
 
 # GDELT GKG: 백필과 장전 수집에 동일한 뉴스 기준 적용
-gdelt_history_source: gkg
 gdelt_bigquery_project: ""  # GDELT_BIGQUERY_PROJECT 환경변수로 지정할 수 있다.
 gdelt_bigquery_max_bytes_billed: 1073741824  # 조회당 1 GiB
 gdelt_bigquery_max_attempts: 3
 gdelt_bigquery_retry_seconds: 900
-# DOC 2.0 호환 모드에서 사용하는 값
-gdelt_query: '"samsung electronics"'
 gdelt_end_offset_hours: 1
 gdelt_deadline: "08:00"
-gdelt_min_interval_sec: 60
 gdelt_chunk_days: 7
 gdelt_backfill_start: "2021-12-01"
 gdelt_backfill_reverse: true

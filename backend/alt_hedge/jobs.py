@@ -229,30 +229,14 @@ def step_fomc(ctx: JobContext) -> str:
 
 def step_gdelt(ctx: JobContext) -> str:
     res = gdelt_mod.collect_for_trade_date(ctx.conn, ctx.trade_date, ctx.cfg, enforce_deadline=not ctx.force)
-    source = ctx.cfg.get("gdelt_history_source", "doc")
-    if source == "gkg":
-        info = res["gkg"]
-        return (f"source=gkg received_at={info['received_at']} job_id={info['job_id']} "
-                f"hours={info['row_count']} last_batches={info['last_batches']}")
-    df = gdelt_mod.compute_daily_gdelt_metrics(
-        ctx.conn,
-        ctx.trade_date,
-        ctx.trade_date,
-        end_offset_hours=int(ctx.cfg.get("gdelt_end_offset_hours", 1)),
-        pct_window=int(ctx.cfg.get("pct_window", 252)),
-        tone_threshold=float(ctx.cfg.get("gdelt_tone_threshold", 0.75)),
-        source=source,
-    )
-    status = str(df["status"].iloc[0]) if df is not None and not df.empty and "status" in df.columns else "missing"
-    rows = {m: (v or {}).get("row_count") for m, v in (res or {}).items()}
-    if status == "missing":
-        raise StepError(f"I(T) 구간 수집 미완료 (rows={rows})")
-    return f"status={status} rows={rows}"
+    info = res["gkg"]
+    return (f"source=gkg received_at={info['received_at']} job_id={info['job_id']} "
+            f"hours={info['row_count']} last_batches={info['last_batches']}")
 
 
 def step_signals(ctx: JobContext) -> str:
     cfg = ctx.cfg
-    if cfg.get("gdelt_history_source") == "gkg" and not ctx.force:
+    if not ctx.force:
         job = get_status(ctx.conn, ctx.trade_date).get("gdelt", {})
         if not _gkg_received_in_time(job, ctx.trade_date, cfg):
             cfg = {**cfg, "gdelt_unavailable_date": ctx.trade_date.isoformat()}
@@ -396,16 +380,14 @@ def run_job(
     funcs = step_funcs or STEP_FUNCS
     status = get_status(conn, t)
     steps = plan_steps(status, phase=phase, only=only, retry_failed=retry_failed)
-    use_gkg = cfg.get("gdelt_history_source") == "gkg"
-    deadline = gdelt_mod.deadline_utc_for_trade_date(t, str(cfg.get("gdelt_deadline", "08:00"))) if use_gkg else None
-    preserve_decision = deadline is not None and not force and status.get("signals", {}).get("status") == "ok"
-    if use_gkg:
-        if preserve_decision and now_kst() >= deadline:
-            steps = [step for step in steps if step not in {"gdelt", "signals"}]
-        elif not force and "gdelt" in steps and _gkg_received_in_time(status.get("gdelt", {}), t, cfg):
-            steps.remove("gdelt")
-        elif only is None and "gdelt" in steps and "signals" not in steps:
-            steps.append("signals")
+    deadline = gdelt_mod.deadline_utc_for_trade_date(t, str(cfg.get("gdelt_deadline", "08:00")))
+    preserve_decision = not force and status.get("signals", {}).get("status") == "ok"
+    if preserve_decision and now_kst() >= deadline:
+        steps = [step for step in steps if step not in {"gdelt", "signals"}]
+    elif not force and "gdelt" in steps and _gkg_received_in_time(status.get("gdelt", {}), t, cfg):
+        steps.remove("gdelt")
+    elif only is None and "gdelt" in steps and "signals" not in steps:
+        steps.append("signals")
     results: dict[str, str] = {}
 
     if not is_session(t):

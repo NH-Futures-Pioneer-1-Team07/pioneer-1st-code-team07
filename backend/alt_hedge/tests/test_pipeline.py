@@ -81,6 +81,11 @@ def conn(tmp_path):
         rows.append((s.isoformat(), price, price))
     c.executemany("INSERT INTO market_daily (date, spot_open, spot_close) VALUES (?, ?, ?)", rows)
     c.execute("INSERT INTO lm_versions (version) VALUES ('test')")
+    # 지표 계산은 FakeGdelt가 대신하고, 이 행은 GKG 적재 여부 확인만 통과시킨다.
+    c.execute(
+        "INSERT INTO gdelt_gkg_hourly (ts_utc, count, norm, tone, tone_count, batches_present, translated_count) "
+        "VALUES ('2022-12-01T00:00:00Z', 0, 100, NULL, 0, 4, 0)"
+    )
     c.commit()
     yield c
     c.close()
@@ -198,14 +203,14 @@ def test_gdelt_status_flags(conn, fake_gdelt) -> None:
     assert _row(df, "2024-02-05")["h_gdelt"] == 0.0
     assert "gdelt_zero" in _flags(df, "2024-02-06")
     assert _row(df, "2024-02-06")["h_gdelt"] == pytest.approx(0.4)
-    assert _flags(df, "2024-02-07") == []
+    assert _flags(df, "2024-02-07") == ["gdelt_gkg"]
 
 
 def test_gdelt_without_status_column_is_ok(conn, fake_gdelt) -> None:
     fake_gdelt.with_status = False
     fake_gdelt.h = {"2024-02-05": 0.3}
     df = pipeline.compute_signals(conn, "2024-02-05", "2024-02-05", CFG)
-    assert _flags(df, "2024-02-05") == []
+    assert _flags(df, "2024-02-05") == ["gdelt_gkg"]
     assert _row(df, "2024-02-05")["h"] == pytest.approx(0.3)
 
 

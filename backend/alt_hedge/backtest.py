@@ -661,10 +661,9 @@ def _check_saved_signals(conn: sqlite3.Connection, cfg: dict[str, Any], start: s
     sessions = fut_mod.sessions_between(_parse_date(start), _parse_date(end))
     signals = _load_signals(conn, start, end)
     dates = [session.isoformat() for session in sessions]
-    use_gkg = cfg.get("gdelt_history_source") == "gkg"
     missing = [
         day for day in dates
-        if day not in signals or use_gkg != ("gdelt_gkg" in signals[day]["flags"].split(","))
+        if day not in signals or "gdelt_gkg" not in signals[day]["flags"].split(",")
     ]
     if missing:
         raise ValueError(

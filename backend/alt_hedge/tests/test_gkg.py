@@ -29,17 +29,16 @@ def test_gkg_import_preserves_cutoff_and_distinguishes_missing_from_zero(tmp_pat
     try:
         write(rows)
         assert import_hourly_csv(db, path)["missing_hours"] == 0
-        days = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-06", source="gkg")
+        days = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-06")
         assert list(days["status"]) == ["ok", "zero"]
         assert list(days["hours_present"]) == [72, 24]
         assert list(days["cnt"]) == [6, 0]
         assert list(days["nrm"]) == [7200, 2400]
         assert days.iloc[0]["tone"] == pytest.approx(0)
-        assert db.execute("SELECT COUNT(*) FROM gdelt_chunks").fetchone()[0] == 0
 
         write([[rows[0][0], None, None, None, 0, 0, 0]])
         assert import_hourly_csv(db, path)["missing_hours"] == 1
-        days = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-06", source="gkg")
+        days = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-06")
         assert list(days["status"]) == ["missing", "zero"]
         assert days.iloc[0]["hours_present"] == 71
         assert days.iloc[0]["h_gdelt"] == 0
@@ -82,7 +81,7 @@ def test_live_gkg_retries_partial_last_hour_without_writing_and_includes_weekend
         assert len(calls) == 2
         assert result["gkg"] == {"job_id": "test-job", "row_count": 72, "missing_hours": 0,
                                  "last_batches": 4, "received_at": "2024-02-04T22:15:00+00:00"}
-        day = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-05", source="gkg").iloc[0]
+        day = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-05").iloc[0]
         assert day["status"] == "zero" and day["hours_present"] == 72
     finally:
         db.close()
