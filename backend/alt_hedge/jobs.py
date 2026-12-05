@@ -8,7 +8,7 @@
 | spot | T-10일 ~ 직전 거래일(T-1) 현물 일봉 수집, T-1 종가 확인 | `spot_missing` → 신호 없음 |
 | futures | 직전 거래일(T-1) 월물·연결선물 일봉 수집 | 신호에 영향 없음 |
 | fomc | 새 FOMC 성명서 확인·수집 후 `lm_version`으로 채점 | 이전 성명서로 계산 |
-| gdelt | `[E(T)-7일, E(T)]` 수집 (08:00 KST 마감), I(T) 커버 확인 | `gdelt_missing` → h_gdelt = 0 |
+| gdelt | `[E(T-1), E(T))` 수집 (08:00 KST 마감), 이어서 최근 30일의 빈 구간 백필 | `gdelt_missing` → h_gdelt = 0 |
 | signals | `pipeline.run(T, T)` | - |
 
 | 단계 묶음(phase) | 단계 | 권장 실행 시각 (KST) |
@@ -228,10 +228,35 @@ def step_fomc(ctx: JobContext) -> str:
 
 
 def step_gdelt(ctx: JobContext) -> str:
-    res = gdelt_mod.collect_for_trade_date(ctx.conn, ctx.trade_date, ctx.cfg, enforce_deadline=not ctx.force)
+    try:
+        res = gdelt_mod.collect_for_trade_date(ctx.conn, ctx.trade_date, ctx.cfg, enforce_deadline=not ctx.force)
+    finally:
+        # 당일 구간을 먼저 받아 마감을 지킨 뒤, 서버가 꺼져 있던 동안 빠진 과거 구간을 채운다.
+        catchup = catch_up_gkg(ctx)
     info = res["gkg"]
     return (f"source=gkg received_at={info['received_at']} job_id={info['job_id']} "
-            f"hours={info['row_count']} last_batches={info['last_batches']}")
+            f"hours={info['row_count']} last_batches={info['last_batches']} catchup={catchup}")
+
+
+def catch_up_gkg(ctx: JobContext) -> str:
+    """최근 `gdelt_catchup_days`일 안에서 E(T-1) 이전의 빈 GKG 구간을 백필한다.
+
+    실패해도 단계는 실패로 만들지 않는다 (당일 신호는 당일 구간만 있으면 계산된다).
+    """
+    days = int(ctx.cfg.get("gdelt_catchup_days", 30))
+    if days <= 0:
+        return "off"
+    try:
+        prev = previous_session(ctx.trade_date)
+        stats = gdelt_mod.backfill_gkg(ctx.conn, ctx.trade_date - timedelta(days=days), prev, ctx.cfg)
+    except Exception as error:
+        try:
+            ctx.conn.rollback()
+        except sqlite3.Error:
+            pass
+        logger.warning("GKG 공백 백필 실패: %s: %s", type(error).__name__, error)
+        return "failed"
+    return f"{stats['fetched_chunks']}/{stats['total_chunks']}"
 
 
 def step_signals(ctx: JobContext) -> str:

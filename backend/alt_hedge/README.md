@@ -109,7 +109,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | spot | 직전 거래일까지 현물 일봉 수집, T-1 종가 확인 | signals에 `spot_missing`, 신호 없음 |
 | futures | 직전 거래일 월물·연결선물 일봉 수집 | 신호에 영향 없음 |
 | fomc | 새 성명서 수집·`lm_version` 채점 | 이전 성명서로 h_cb 계산 |
-| gdelt | `[E(T-1), E(T))`의 GKG를 조회하고 마지막 시간봉의 배치 4개를 확인, 08:00 KST 마감 | signals에 `gdelt_missing`, h_gdelt = 0 |
+| gdelt | `[E(T-1), E(T))`의 GKG를 조회하고 마지막 시간봉의 배치 4개를 확인, 08:00 KST 마감. 이어서 최근 `gdelt_catchup_days`(30)일의 빈 구간을 백필 | signals에 `gdelt_missing`, h_gdelt = 0 (백필 실패는 단계 결과에 영향 없음) |
 | signals | `pipeline.run(T, T)` | - |
 
 | 옵션 | 동작 |
@@ -138,6 +138,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | 18:00 | `prepare --retry-failed` | 당일 자정 전에 서버가 켜지면 바로 실행 |
 
 - 서버가 꺼져 있던 시각의 작업은 위 범위를 지나면 실행하지 않는다. 사후 복구는 `alt cli daily`로 한다.
+- 서버가 꺼져 있던 동안 빠진 GKG 시간봉은 다음 장전 gdelt 단계가 최근 30일 범위에서 채운다. 빠진 날의 신호 행은 만들지 않는다.
 - 작업은 별도 스레드에서 실행하고 `data/jobs.lock`으로 CLI `daily`와 겹치지 않게 한다.
 - 로그는 서버 콘솔과 `data/logs/jobs-YYYYMMDD.log`에 남는다.
 - BigQuery 프로젝트 ID는 셸의 `GDELT_BIGQUERY_PROJECT` 또는 `backend/.env`의 `GDELT_BIGQUERY_PROJECT`로 지정한다.

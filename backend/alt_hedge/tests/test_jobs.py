@@ -273,3 +273,50 @@ def test_cli_coverage_summary(conn, cfg):
     assert rows[0]["spot"] == "Y" and rows[0]["futures"] == "CONT"
     s = cli.summarize_coverage(rows)
     assert s["sessions"] == 2 and s["spot_missing"] == 1 and s["gdelt_missing"] == 2 and s["signals_missing"] == 2
+
+
+def _ok_collect(c, t, cf, *, enforce_deadline=True, **kw):
+    return {"gkg": {"received_at": "2025-03-04T22:10:00+00:00", "job_id": "j", "row_count": 24, "last_batches": 4}}
+
+
+def test_step_gdelt_backfills_recent_gap_up_to_previous_session(conn, cfg, monkeypatch):
+    calls = []
+    monkeypatch.setattr(gdelt_mod, "collect_for_trade_date", _ok_collect)
+    monkeypatch.setattr(
+        gdelt_mod, "backfill_gkg",
+        lambda c, start, end, cf: calls.append((str(start), str(end))) or {"total_chunks": 5, "fetched_chunks": 2},
+    )
+    ctx = jobs.JobContext(conn=conn, cfg={**cfg, "gdelt_catchup_days": 30}, trade_date=date.fromisoformat(T))
+    msg = jobs.step_gdelt(ctx)
+    assert calls == [("2025-02-03", PREV)]
+    assert msg.startswith("source=gkg received_at=") and msg.endswith("catchup=2/5")
+
+
+def test_step_gdelt_catchup_failure_keeps_today_ok(conn, cfg, monkeypatch):
+    def boom(*a, **k):
+        raise gdelt_mod.GdeltError("quota")
+
+    monkeypatch.setattr(gdelt_mod, "collect_for_trade_date", _ok_collect)
+    monkeypatch.setattr(gdelt_mod, "backfill_gkg", boom)
+    assert jobs.run_job(conn, cfg, T, only="gdelt") == {"gdelt": "ok"}
+    assert jobs.get_status(conn, T)["gdelt"]["message"].endswith("catchup=failed")
+
+
+def test_step_gdelt_catchup_runs_even_when_today_fails(conn, cfg, monkeypatch):
+    calls = []
+
+    def late(*a, **k):
+        raise gdelt_mod.GdeltError("deadline")
+
+    monkeypatch.setattr(gdelt_mod, "collect_for_trade_date", late)
+    monkeypatch.setattr(gdelt_mod, "backfill_gkg",
+                        lambda *a: calls.append(1) or {"total_chunks": 1, "fetched_chunks": 1})
+    assert jobs.run_job(conn, cfg, T, only="gdelt") == {"gdelt": "failed"}
+    assert calls == [1]
+
+
+def test_step_gdelt_catchup_can_be_disabled(conn, cfg, monkeypatch):
+    monkeypatch.setattr(gdelt_mod, "collect_for_trade_date", _ok_collect)
+    monkeypatch.setattr(gdelt_mod, "backfill_gkg", lambda *a: pytest.fail("백필하면 안 된다"))
+    ctx = jobs.JobContext(conn=conn, cfg={**cfg, "gdelt_catchup_days": 0}, trade_date=date.fromisoformat(T))
+    assert jobs.step_gdelt(ctx).endswith("catchup=off")

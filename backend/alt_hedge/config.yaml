@@ -23,6 +23,7 @@ gdelt_bigquery_retry_seconds: 900
 gdelt_end_offset_hours: 1
 gdelt_deadline: "08:00"
 gdelt_chunk_days: 7
+gdelt_catchup_days: 30  # 장전 수집 뒤 최근 N일의 빈 GKG 구간을 자동 백필 (0이면 끔)
 gdelt_backfill_start: "2021-12-01"
 gdelt_backfill_reverse: true
 gdelt_tone_threshold: 0.75
