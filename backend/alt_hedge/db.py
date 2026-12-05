@@ -42,6 +42,16 @@ CREATE TABLE IF NOT EXISTS gdelt_chunks (
     PRIMARY KEY (query, mode, start_utc, end_utc)
 );
 
+CREATE TABLE IF NOT EXISTS gdelt_gkg_hourly (
+    ts_utc TEXT PRIMARY KEY,
+    count INTEGER,
+    norm INTEGER,
+    tone REAL,
+    tone_count INTEGER NOT NULL,
+    batches_present INTEGER NOT NULL,
+    translated_count INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS fomc_docs (
     doc_date TEXT PRIMARY KEY,
     release_utc TEXT,

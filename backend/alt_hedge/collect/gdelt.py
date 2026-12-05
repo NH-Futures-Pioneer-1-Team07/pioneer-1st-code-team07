@@ -1,5 +1,6 @@
-"""GDELT DOC 2.0 API 수집기 및 일 지표 계산 (§5.1).
+"""GDELT 수집 및 거래일 지표 계산 (§5.1).
 
+- 기본 수집원은 BigQuery GKG다. 아래는 DOC 2.0 호환 모드의 응답 규칙이다.
 - mode=timelinevolraw: 시간별 삼성전자 언급 기사 수(value) + 전체 기사 수(norm)
 - mode=timelinetone:   시간별 평균 감성 톤(value, 음수일수록 부정)
 - 7일 청크 요청 → 1시간 해상도(date_resolution=hour). 1일 요청은 15분 해상도라 저장하지 않는다.
@@ -26,7 +27,9 @@ import exchange_calendars as xcals
 import httpx
 import pandas as pd
 
+from alt_hedge.collect.bigquery_gkg import collect_gkg_window
 from alt_hedge.config import load_config
+from alt_hedge.collect.gkg import import_hourly_csv
 from alt_hedge.db import init_db
 from alt_hedge.signals import compute_h_gdelt
 
@@ -34,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 GDELT_DOC_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
 MODES = ("timelinevolraw", "timelinetone")
+HISTORY_SOURCES = ("doc", "gkg")
 BACKOFF_SCHEDULE_SEC = (60, 120, 180, 240, 300)
 KST = ZoneInfo("Asia/Seoul")
 UTC = timezone.utc
@@ -407,15 +411,23 @@ def collect_for_trade_date(
     rate_limiter: RateLimiter | None = None,
     max_retries: int | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """라이브 거래일 T에 대해 `[E(T) - 7일, E(T)]` 구간을 수집한다."""
+    """Collect the configured live GDELT source for the given trade date."""
     end_utc = cutoff_utc_for_trade_date(trade_date, int(cfg.get("gdelt_end_offset_hours", 1)))
-    chunk_days = int(cfg.get("gdelt_chunk_days", 7))
-    start_utc = end_utc - timedelta(days=chunk_days)
     deadline_utc = (
         deadline_utc_for_trade_date(trade_date, str(cfg.get("gdelt_deadline", "08:00")))
         if enforce_deadline
         else None
     )
+    source = cfg.get("gdelt_history_source", "doc")
+    if source not in HISTORY_SOURCES:
+        raise ValueError(f"지원하지 않는 GDELT 수집원: {source}")
+    if source == "gkg":
+        start_utc, end_utc = _gkg_trade_bounds(trade_date, trade_date, cfg)
+        result = collect_gkg_window(conn, start_utc, end_utc, cfg, deadline=deadline_utc, require_complete=True)
+        return {"gkg": result}
+
+    chunk_days = int(cfg.get("gdelt_chunk_days", 7))
+    start_utc = end_utc - timedelta(days=chunk_days)
     limiter = rate_limiter or RateLimiter(float(cfg.get("gdelt_min_interval_sec", 60)))
     return collect_window(
         conn,
@@ -543,12 +555,61 @@ def get_krx_sessions(start_date: str | date, end_date: str | date) -> list[date]
     return [ts.date() for ts in sessions if ts.date() not in EXTRA_KRX_HOLIDAYS]
 
 
-def aggregate_interval_metrics(rows: Iterable[dict[str, Any]]) -> dict[str, float | int | None]:
+def _gkg_trade_bounds(start: str | date, end: str | date, cfg: dict[str, Any]) -> tuple[datetime, datetime]:
+    sessions = get_krx_sessions(start, end)
+    if not sessions:
+        raise GdeltError("GKG를 수집할 KRX 거래일이 없습니다.")
+    first, last = sessions[0], sessions[-1]
+    previous = get_krx_sessions(first - timedelta(days=20), first - timedelta(days=1))
+    if not previous:
+        raise GdeltError(f"{first} 직전 KRX 거래일을 찾을 수 없습니다.")
+    offset = int(cfg.get("gdelt_end_offset_hours", 1))
+    return cutoff_utc_for_trade_date(previous[-1], offset), cutoff_utc_for_trade_date(last, offset)
+
+
+def backfill_gkg(
+    conn: sqlite3.Connection, start: str | date, end: str | date, cfg: dict[str, Any],
+    *, max_chunks: int | None = None, reverse: bool | None = None,
+) -> dict[str, int]:
+    """Catch up missing GKG ranges, skipping grids already imported from CSV."""
+    cursor, end_utc = _gkg_trade_bounds(start, end, cfg)
+    step = timedelta(days=int(cfg.get("gdelt_chunk_days", 7)))
+    if step <= timedelta(0):
+        raise ValueError("gdelt_chunk_days는 양수여야 합니다.")
+    windows = []
+    while cursor < end_utc:
+        stop = min(cursor + step, end_utc)
+        windows.append((cursor, stop))
+        cursor = stop
+    newest_first = cfg.get("gdelt_backfill_reverse", True) if reverse is None else reverse
+    if newest_first:
+        windows.reverse()
+    stats = {"total_chunks": len(windows), "fetched_chunks": 0, "skipped_chunks": 0}
+    for start_utc, stop_utc in windows:
+        if max_chunks is not None and stats["fetched_chunks"] >= max_chunks:
+            break
+        hours = (stop_utc - start_utc) // timedelta(hours=1)
+        present = conn.execute(
+            "SELECT COUNT(*) FROM gdelt_gkg_hourly WHERE ts_utc >= ? AND ts_utc < ?",
+            (iso_utc(start_utc), iso_utc(stop_utc)),
+        ).fetchone()[0]
+        if present == hours:
+            stats["skipped_chunks"] += 1
+            continue
+        result = collect_gkg_window(conn, start_utc, stop_utc, cfg)
+        logger.info("GKG %s ~ %s: %s", iso_utc(start_utc), iso_utc(stop_utc), result)
+        stats["fetched_chunks"] += 1
+    return stats
+
+
+def aggregate_interval_metrics(
+    rows: Iterable[dict[str, Any]], *, tone_count_field: str = "count"
+) -> dict[str, float | int | None]:
     """구간 I(T) = [E(T-1), E(T)) 내 시간별 행들로부터 cnt, nrm, tone, lvr를 계산한다 (§5.1).
 
     - cnt  = Σ_{i∈I} value_i                    (응답에 없는 시간은 0건)
     - nrm  = Σ_{i∈I, 응답에 있음} norm_i
-    - tone = Σ (tone_i * value_i) / cnt         (cnt == 0이면 None)
+    - tone = 시간별 평균 톤을 톤 집계에 쓰인 기사 수로 가중한 평균
     - lvr  = log((cnt + 1) / nrm)               (nrm <= 0이면 None)
     """
     cnt = 0.0
@@ -570,8 +631,9 @@ def aggregate_interval_metrics(rows: Iterable[dict[str, Any]]) -> dict[str, floa
             n_hours_with_norm += 1
 
         if t is not None and c_val > 0:
-            weighted_tone_num += float(t) * c_val
-            weighted_tone_den += c_val
+            tone_count = float(row[tone_count_field])
+            weighted_tone_num += float(t) * tone_count
+            weighted_tone_den += tone_count
 
     tone: float | None = None
     if cnt > 0 and weighted_tone_den > 0:
@@ -642,6 +704,7 @@ def compute_daily_gdelt_metrics(
     end_offset_hours: int = 1,
     pct_window: int = 252,
     tone_threshold: float = 0.75,
+    source: str = "doc",
 ) -> pd.DataFrame:
     """DB의 시간별 자료로 거래일별 원본 지표와 `p_T`, `p_V`, `h_gdelt`를 계산한다.
 
@@ -650,40 +713,49 @@ def compute_daily_gdelt_metrics(
     반환 열은 `DAILY_METRIC_COLUMNS` 순서다.
 
     `status` 값:
-    - `ok`: `I(T)` 전체가 두 mode 모두 수집 성공(`gdelt_chunks`)으로 덮이고 `cnt > 0`
+    - `ok`: `I(T)`를 모두 수집했고 `cnt > 0`
     - `zero`: 전체가 덮였고 `cnt == 0` (tone 결측 → `p_T = 0.5`)
-    - `missing`: 한 시간이라도 두 mode 중 하나의 수집 기록이 없음.
+    - `missing`: DOC는 청크 수집 기록이 부족하고, GKG는 전체 기사 수가 없는 시간봉이 있음.
       `cnt`, `nrm`, `tone`, `lvr`는 NaN이라 백분위 이력에서 빠지고 `h_gdelt = 0`이다 (§5 GDELT 미수집).
       `p_T`는 tone 결측 기본값 0.5, `p_V`는 NaN이다.
 
     `hours_present`는 구간 안에서 `norm`이 있는 시간 수이며 `missing`에도 실제 값을 남긴다.
     `ok`·`zero`라도 과거 유효 관측이 없으면 `p_V`, `h_gdelt`는 NaN일 수 있다.
     """
+    if source not in HISTORY_SOURCES:
+        raise ValueError(f"지원하지 않는 GDELT 수집원: {source}")
     sessions = get_krx_sessions(start_date, end_date)
     if not sessions:
         return pd.DataFrame(columns=DAILY_METRIC_COLUMNS)
     all_sessions = get_krx_sessions(sessions[0] - timedelta(days=20), sessions[-1])
     prev_of = dict(zip(all_sessions[1:], all_sessions[:-1]))
 
-    coverage = load_fetched_coverage(conn)
+    if source == "gkg":
+        hourly_query = """
+            SELECT tone, count, norm, tone_count FROM gdelt_gkg_hourly
+            WHERE ts_utc >= ? AND ts_utc < ? ORDER BY ts_utc
+        """
+        tone_count_field = "tone_count"
+    else:
+        hourly_query = """
+            SELECT tone, count, norm FROM gdelt_hourly
+            WHERE ts_utc >= ? AND ts_utc < ? ORDER BY ts_utc
+        """
+        tone_count_field = "count"
+    coverage = load_fetched_coverage(conn) if source == "doc" else None
     records: list[dict[str, Any]] = []
     for t_date in sessions:
         prev_date = prev_of[t_date]
         e_prev_dt = cutoff_utc_for_trade_date(prev_date, end_offset_hours)
         e_curr_dt = cutoff_utc_for_trade_date(t_date, end_offset_hours)
 
-        rows = conn.execute(
-            """
-            SELECT ts_utc, tone, count, norm
-            FROM gdelt_hourly
-            WHERE ts_utc >= ? AND ts_utc < ?
-            ORDER BY ts_utc ASC
-            """,
-            (iso_utc(e_prev_dt), iso_utc(e_curr_dt)),
-        ).fetchall()
-
-        m = aggregate_interval_metrics(rows)
-        if not is_interval_covered(coverage, e_prev_dt, e_curr_dt):
+        rows = conn.execute(hourly_query, (iso_utc(e_prev_dt), iso_utc(e_curr_dt))).fetchall()
+        m = aggregate_interval_metrics(rows, tone_count_field=tone_count_field)
+        if coverage is None:
+            covered = m["hours_present"] == (e_curr_dt - e_prev_dt) // timedelta(hours=1)
+        else:
+            covered = is_interval_covered(coverage, e_prev_dt, e_curr_dt)
+        if not covered:
             status = "missing"
             m.update(cnt=None, nrm=None, tone=None, lvr=None)
         elif m["cnt"] > 0:
@@ -701,7 +773,7 @@ def compute_daily_gdelt_metrics(
 
 
 def _build_cli() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="GDELT DOC 2.0 글로벌 미디어 지표 수집기")
+    parser = argparse.ArgumentParser(description="GDELT 글로벌 미디어 지표 수집 및 집계")
     parser.add_argument("--config", default=None, help="config.yaml 경로")
     parser.add_argument("--verbose", action="store_true", help="상세 로그 출력")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -722,9 +794,13 @@ def _build_cli() -> argparse.ArgumentParser:
     p_backfill.add_argument("--interval", type=float, default=None, help="요청 간 최소 간격(초)")
     p_backfill.add_argument("--no-reverse", dest="reverse", action="store_false", default=None, help="과거부터 최신 순서로 백필")
 
-    p_metrics = sub.add_parser("metrics", help="DB의 gdelt_hourly로 거래일별 헤지 신호(h_gdelt) 계산")
+    p_import = sub.add_parser("import-gkg", help="BigQuery GKG 시간봉 CSV 적재")
+    p_import.add_argument("csv", help="gkg_hourly.sql의 CSV 결과 경로")
+
+    p_metrics = sub.add_parser("metrics", help="DB의 DOC 또는 GKG 시간봉으로 거래일별 헤지 신호 계산")
     p_metrics.add_argument("--start", required=True, help="시작 거래일 YYYY-MM-DD")
     p_metrics.add_argument("--end", required=True, help="종료 거래일 YYYY-MM-DD")
+    p_metrics.add_argument("--source", choices=HISTORY_SOURCES)
 
     return parser
 
@@ -746,7 +822,7 @@ def main(argv: list[str] | None = None) -> int:
             res = collect_for_trade_date(
                 conn,
                 target_date,
-                cfg,
+                {**cfg, "gdelt_history_source": "doc"},
                 enforce_deadline=False,
                 rate_limiter=RateLimiter(interval),
                 max_retries=args.max_retries,
@@ -767,16 +843,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "backfill":
             start = args.start or cfg.get("gdelt_backfill_start", "2021-12-01")
             end = args.end or datetime.now(KST).date().isoformat()
-            res = backfill_gdelt(
-                conn,
-                start,
-                end,
-                cfg,
-                max_chunks=args.max_chunks,
-                min_interval_sec=args.interval,
-                reverse=args.reverse,
-            )
+            if cfg.get("gdelt_history_source") == "gkg":
+                res = backfill_gkg(conn, start, end, cfg, max_chunks=args.max_chunks, reverse=args.reverse)
+            else:
+                res = backfill_gdelt(conn, start, end, cfg, max_chunks=args.max_chunks,
+                                     min_interval_sec=args.interval, reverse=args.reverse)
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cmd == "import-gkg":
+            print(json.dumps(import_hourly_csv(conn, args.csv), ensure_ascii=False))
             return 0
 
         if args.cmd == "metrics":
@@ -787,6 +863,7 @@ def main(argv: list[str] | None = None) -> int:
                 end_offset_hours=int(cfg.get("gdelt_end_offset_hours", 1)),
                 pct_window=int(cfg.get("pct_window", 252)),
                 tone_threshold=float(cfg.get("gdelt_tone_threshold", 0.75)),
+                source=args.source or cfg.get("gdelt_history_source", "doc"),
             )
             print(df.to_string(index=False))
             return 0

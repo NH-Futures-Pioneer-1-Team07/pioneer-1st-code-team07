@@ -15,7 +15,13 @@ ewma_lambda: 0.94
 train_start: "2023-01-01"
 train_end: "2024-12-31"
 
-# GDELT DOC 2.0: 과거 252거래일 백분위와 악재 게이트
+# GDELT GKG: 백필과 장전 수집에 동일한 뉴스 기준 적용
+gdelt_history_source: gkg
+gdelt_bigquery_project: ""  # GDELT_BIGQUERY_PROJECT 환경변수로 지정할 수 있다.
+gdelt_bigquery_max_bytes_billed: 1073741824  # 조회당 1 GiB
+gdelt_bigquery_max_attempts: 3
+gdelt_bigquery_retry_seconds: 900
+# DOC 2.0 호환 모드에서 사용하는 값
 gdelt_query: '"samsung electronics"'
 gdelt_end_offset_hours: 1
 gdelt_deadline: "08:00"

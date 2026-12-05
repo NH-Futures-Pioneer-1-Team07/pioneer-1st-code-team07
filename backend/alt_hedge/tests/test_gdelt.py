@@ -542,7 +542,7 @@ def test_metrics_cli_passes_config(tmp_path, monkeypatch, cfg_extra, window, thr
     assert gdelt.main(["metrics", "--start", "2026-11-30", "--end", "2026-12-02"]) == 0
     assert captured == {
         "start": "2026-11-30", "end": "2026-12-02", "end_offset_hours": 1,
-        "pct_window": window, "tone_threshold": threshold,
+        "pct_window": window, "tone_threshold": threshold, "source": "doc",
     }
 
 

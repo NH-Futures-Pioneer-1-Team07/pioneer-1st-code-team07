@@ -224,6 +224,28 @@ def test_write_report(conn, tmp_path):
     assert (tmp_path / "out" / "metrics.csv").exists()
 
 
+def test_zero_volume_monthly_bar_does_not_replace_continuous_bar(conn):
+    day = "2023-03-06"
+    put_fut(conn, "CONT", MAR, [(day, 201, 202)])
+    put_fut(conn, "MONTHLY", MAR, [(day, 100, 100)])
+    conn.execute("UPDATE futures_daily SET volume = 0 WHERE fut_code = 'MONTHLY'")
+    assert backtest._load_futures(conn, day, day) == {(day, MAR): {"open": 201, "close": 202}}
+    conn.execute("UPDATE futures_daily SET volume = 1, open = 0 WHERE fut_code = 'MONTHLY'")
+    assert backtest._load_futures(conn, day, day) == {(day, MAR): {"open": 201, "close": 100}}
+
+
+def test_gkg_backtest_cli_requires_current_source_signals(conn):
+    day = "2023-03-06"
+    cfg = {"gdelt_history_source": "gkg"}
+    conn.execute("INSERT INTO signals_daily (date, flags) VALUES (?, 'gdelt_missing')", (day,))
+    with pytest.raises(ValueError, match=day):
+        backtest._check_saved_signals(conn, cfg, day, day)
+    conn.execute("UPDATE signals_daily SET flags = 'gdelt_gkg,gdelt_missing' WHERE date = ?", (day,))
+    backtest._check_saved_signals(conn, cfg, day, day)
+    with pytest.raises(ValueError, match=day):
+        backtest._check_saved_signals(conn, {"gdelt_history_source": "doc"}, day, day)
+
+
 def test_invalid_price_source(conn):
     with pytest.raises(ValueError):
         backtest.run_backtest(conn, CFG, "2023-03-03", "2023-03-03", price_source="bad")

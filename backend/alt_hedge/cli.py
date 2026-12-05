@@ -2,6 +2,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
+| bootstrap | Git 스냅샷에서 전략 원천 데이터 적재 |
 | backfill | 소스별 과거 데이터 수집 (lm, fomc, spot, futures, gdelt 순) |
 | coverage | 거래일별 소스 가용 여부와 결측 수 요약 |
 | status | 거래일 T의 `job_runs` 출력 |
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from alt_hedge import jobs, pipeline
+from alt_hedge.bootstrap import seed_inputs
 from alt_hedge.collect import fomc as fomc_mod
 from alt_hedge.collect import futures as futures_mod
 from alt_hedge.collect import gdelt as gdelt_mod
@@ -77,10 +79,12 @@ def backfill_source(conn, cfg: dict[str, Any], source: str, start: str | None, e
         res["skipped"] = len(res.get("skipped") or [])
         return res
     if source == "futures":
-        res = futures_mod.backfill(conn, futures_mod.NHClient(), s, end)
+        res = futures_mod.backfill(conn, jobs.nh_client(cfg), s, end)
         cont = res["continuous"]
         return {"contracts": res["contracts"], "cont_stored": cont.get("stored"), "cont_fetched": cont.get("fetched")}
     if source == "gdelt":
+        if cfg.get("gdelt_history_source") == "gkg":
+            return gdelt_mod.backfill_gkg(conn, s, end, cfg, max_chunks=args.gdelt_max_chunks)
         return gdelt_mod.backfill_gdelt(conn, s, end, cfg, max_chunks=args.gdelt_max_chunks)
     raise ValueError(source)
 
@@ -124,13 +128,15 @@ def coverage_rows(conn, cfg: dict[str, Any], start: str, end: str) -> list[dict[
     s, e = sessions[0].isoformat(), sessions[-1].isoformat()
     spot = {r[0] for r in conn.execute(
         "SELECT date FROM market_daily WHERE date BETWEEN ? AND ? AND spot_close IS NOT NULL", (s, e))}
-    fut = {(r[0], r[1]) for r in conn.execute(
-        "SELECT date, fut_code FROM futures_daily WHERE date BETWEEN ? AND ? AND close IS NOT NULL", (s, e))}
+    fut = {tuple(r) for r in conn.execute(
+        "SELECT date, fut_code, expiry FROM futures_daily "
+        "WHERE date BETWEEN ? AND ? AND close > 0 AND (volume IS NULL OR volume > 0)", (s, e))}
     gd = gdelt_mod.compute_daily_gdelt_metrics(
         conn, s, e,
         end_offset_hours=int(cfg.get("gdelt_end_offset_hours", 1)),
         pct_window=int(cfg.get("pct_window", 252)),
         tone_threshold=float(cfg.get("gdelt_tone_threshold", 0.75)),
+        source=cfg.get("gdelt_history_source", "doc"),
     )
     gd_status = {str(r["date"])[:10]: str(r["status"]) for r in gd.to_dict("records")} if not gd.empty else {}
     docs = pipeline._load_fomc(conn, str(cfg.get("lm_version") or ""))
@@ -141,8 +147,13 @@ def coverage_rows(conn, cfg: dict[str, Any], start: str, end: str) -> list[dict[
     out = []
     for d in sessions:
         ds = d.isoformat()
-        front = futures_mod.front_contract(d, roll_n).code
-        futures = "front" if (ds, front) in fut else ("CONT" if (ds, futures_mod.CONT_CODE) in fut else "")
+        front = futures_mod.front_contract(d, roll_n)
+        expiry = front.expiry.isoformat()
+        futures = ""
+        if (ds, front.code, expiry) in fut:
+            futures = "front"
+        elif (ds, futures_mod.CONT_CODE, expiry) in fut:
+            futures = "CONT"
         latest = None
         for doc in docs:
             if doc["eff_date"] <= d:
@@ -173,7 +184,8 @@ def summarize_coverage(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def cmd_coverage(conn, cfg: dict[str, Any], args: argparse.Namespace) -> int:
-    rows = coverage_rows(conn, cfg, args.start, args.end)
+    source = args.gdelt_source or cfg.get("gdelt_history_source", "doc")
+    rows = coverage_rows(conn, {**cfg, "gdelt_history_source": source}, args.start, args.end)
     if not args.summary_only:
         print(f"{'date':<10}  {'spot':<4}  {'futures':<7}  {'gdelt':<7}  {'fomc':<11}  signals")
         for r in rows:
@@ -232,6 +244,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verbose", action="store_true", help="상세 로그")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    sub.add_parser("bootstrap", help="Git 스냅샷에서 전략 원천 데이터 적재")
+
     p = sub.add_parser("backfill", help="소스별 과거 데이터 수집")
     p.add_argument("--start", default=None, help="시작일 YYYY-MM-DD (기본: 소스별 config 시작일)")
     p.add_argument("--end", default=None, help="종료일 YYYY-MM-DD (기본: 오늘 KST)")
@@ -243,6 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start", required=True)
     p.add_argument("--end", required=True)
     p.add_argument("--summary-only", action="store_true", help="결측 요약만 출력")
+    p.add_argument("--gdelt-source", choices=gdelt_mod.HISTORY_SOURCES)
 
     p = sub.add_parser("status", help="거래일 T의 job_runs 출력")
     p.add_argument("--date", required=True)
@@ -269,6 +284,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     conn = init_db(cfg["db_path"])
     try:
+        if args.cmd == "bootstrap":
+            counts = seed_inputs(
+                conn,
+                version=str(cfg["lm_version"]),
+                end=str(cfg["backtest_end"]),
+                end_offset_hours=int(cfg.get("gdelt_end_offset_hours", 1)),
+            )
+            print(json.dumps(counts, ensure_ascii=False))
+            return 0
         if args.cmd == "backfill":
             return cmd_backfill(conn, cfg, args)
         if args.cmd == "coverage":

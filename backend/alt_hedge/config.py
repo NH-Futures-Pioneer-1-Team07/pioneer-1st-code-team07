@@ -17,7 +17,7 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
         cfg = yaml.safe_load(f) or {}
 
     base_dir = cfg_path.parent
-    for key in ("db_path", "raw_dir"):
+    for key in ("db_path", "raw_dir", "nh_env_file"):
         if key in cfg and cfg[key]:
             p = Path(cfg[key])
             if not p.is_absolute():

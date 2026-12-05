@@ -100,6 +100,57 @@ def test_retry_failed_runs_only_not_ok(conn, cfg):
     assert rec.calls == []
 
 
+def test_gkg_retry_recomputes_fallback_signal_but_preserves_it_after_deadline(conn, cfg, monkeypatch):
+    cfg["gdelt_history_source"] = "gkg"
+    monkeypatch.setattr(jobs, "now_kst", lambda: datetime(2025, 3, 5, 7, 10, tzinfo=jobs.KST))
+    jobs.run_job(conn, cfg, T, phase="morning", step_funcs=Recorder(fail={"gdelt"}).funcs())
+    recorder = Recorder()
+    assert jobs.run_job(conn, cfg, T, phase="morning", retry_failed=True, step_funcs=recorder.funcs()) == {
+        "gdelt": "ok", "signals": "ok",
+    }
+    assert recorder.calls == ["gdelt", "signals"]
+    monkeypatch.setattr(jobs, "now_kst", lambda: datetime(2025, 3, 5, 8, 15, tzinfo=jobs.KST))
+    assert jobs.run_job(conn, cfg, T, only="gdelt", step_funcs=recorder.funcs()) == {}
+    assert jobs.run_job(conn, cfg, T, only="signals", step_funcs=recorder.funcs()) == {}
+    assert recorder.calls == ["gdelt", "signals"]
+
+
+def test_gkg_signal_requires_timely_source_receipt(conn, cfg, monkeypatch):
+    cfg["gdelt_history_source"] = "gkg"
+    observed = []
+
+    def run(db, start, end, run_cfg):
+        observed.append(run_cfg.get("gdelt_unavailable_date"))
+        return pd.DataFrame([{"N_target": None, "h": 0.0, "flags": ""}])
+
+    monkeypatch.setattr(jobs.pipeline, "run", run)
+    ctx = jobs.JobContext(conn, cfg, date.fromisoformat(T))
+    jobs.step_signals(ctx)
+    for received_at in ("2025-03-05T08:01:00+09:00", "2025-03-05T07:59:59+09:00"):
+        jobs._record(conn, ctx.trade_date, "gdelt", "ok", started_at=None,
+                     finished_at="2025-03-05T08:01:00+09:00", message=f"source=gkg received_at={received_at}")
+        jobs.step_signals(ctx)
+    assert observed == [T, T, None]
+
+
+def test_gkg_rerun_that_passes_deadline_keeps_prior_decision(conn, cfg, monkeypatch):
+    cfg["gdelt_history_source"] = "gkg"
+    now = datetime(2025, 3, 5, 7, 55, tzinfo=jobs.KST)
+    monkeypatch.setattr(jobs, "now_kst", lambda: now)
+    original = Recorder(fail={"gdelt"})
+    jobs.run_job(conn, cfg, T, phase="morning", step_funcs=original.funcs())
+    rerun = Recorder()
+
+    def passes_deadline(ctx):
+        nonlocal now
+        now = datetime(2025, 3, 5, 8, 0, tzinfo=jobs.KST)
+        raise jobs.StepError("GKG receipt deadline expired")
+
+    funcs = {**rerun.funcs(), "gdelt": passes_deadline}
+    assert jobs.run_job(conn, cfg, T, phase="morning", retry_failed=True, step_funcs=funcs) == {"gdelt": "failed"}
+    assert "signals" not in rerun.calls and _statuses(conn)["signals"] == "ok"
+
+
 def test_rerun_is_idempotent(conn, cfg):
     rec = Recorder()
     jobs.run_job(conn, cfg, T, step_funcs=rec.funcs())
@@ -193,7 +244,7 @@ def test_signals_runs_after_failed_collectors(conn, cfg, monkeypatch):
     funcs["futures"] = lambda ctx: "skip"
     funcs["fomc"] = lambda ctx: "skip"
     res = jobs.run_job(conn, cfg, T, step_funcs=funcs)
-    assert res == {"spot": "failed", "futures": "ok", "fomc": "ok", "gdelt": "failed", "signals": "ok"}
+    assert res == {"spot": "failed", "futures": "ok", "fomc": "ok", "gdelt": "failed", "signals": "failed"}
     flags = conn.execute("SELECT flags FROM signals_daily WHERE date = ?", (T,)).fetchone()[0]
     assert "spot_missing" in flags and "gdelt_missing" in flags
 
@@ -211,6 +262,14 @@ def test_cli_daily_exit_code_and_log(tmp_path, monkeypatch):
     rec.fail.clear()
     assert cli.main(["--config", str(cfg_path), "daily", "--date", T, "--retry-failed"]) == 0
     assert rec.calls[-2:] == ["futures", "gdelt"]
+
+
+def test_job_lock_releases_after_use(tmp_path):
+    path = tmp_path / "run.lock"
+    with jobs.job_lock(path), pytest.raises(jobs.LockTimeout), jobs.job_lock(path, timeout_sec=0):
+        pytest.fail("같은 DB의 작업이 중복 실행됨")
+    with jobs.job_lock(path, timeout_sec=0):
+        assert path.exists()
 
 
 def test_cli_coverage_summary(conn, cfg):

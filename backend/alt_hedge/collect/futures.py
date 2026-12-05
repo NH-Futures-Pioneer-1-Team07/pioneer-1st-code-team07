@@ -300,6 +300,7 @@ def collect_contract(
     conn: sqlite3.Connection, client: NHClient, contract: Contract, start: str | date, end: str | date
 ) -> int:
     rows = fetch_daily(client, contract.code, start=start, end=end)
+    rows = [row for row in rows if row["volume"] is None or row["volume"] > 0]
     return upsert_futures_rows(conn, contract.code, rows, contract.expiry)
 
 

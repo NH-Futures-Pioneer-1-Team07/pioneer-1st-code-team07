@@ -16,7 +16,7 @@ flowchart LR
   end
 
   subgraph ALT["비-LLM 대체지표 (뉴스·FOMC 경보)"]
-    GDELT["GDELT DOC 2.0\nvolraw + tone (07:00 KST)"] --> PT["p_T, p_V\n252일 백분위"]
+    GDELT["BigQuery GKG\n기사 수·전체 기사 수·톤 (07:00 KST 컷오프)"] --> PT["p_T, p_V\n252일 백분위"]
     PT --> HGD["h_gdelt\n(p_T > 0.75 게이트) × p_V"]
 
     FOMC["Fed FOMC 성명서\n영문 원문 (03~04시 KST)"] --> LM["LM 사전 (2022 이전)\ndelta_LM 증가분"]
@@ -29,7 +29,7 @@ flowchart LR
 
   HMKT --> FINAL["최종 헤지비율\nh = max(h_mkt, h_alt)"]
   HALT --> FINAL
-  FINAL --> ORD["삼성전자 주식선물\n09:05 리밸런싱"]
+  FINAL --> TARGET["삼성전자 주식선물\n목표 계약 수"]
 ```
 
 ### 일별 정보 반영 타임라인 (사전 가용 시점 기준)
@@ -37,9 +37,8 @@ flowchart LR
 ```mermaid
 flowchart LR
   T1["전일 15:30 KST\n현물 종가 확정\n(h_mkt 갱신)"] --> T2["당일 03~04시 KST\nFed FOMC 발표\n(h_cb 갱신)"]
-  T2 --> T3["당일 07:00 KST\nGDELT 집계 마감\n(h_gdelt 갱신)"]
+  T2 --> T3["당일 07:00 KST\nGKG 집계 컷오프\n장전 조회 시작"]
   T3 --> T4["당일 08:00 KST\n최종 h 확정\nmax(h_mkt, h_alt)"]
-  T4 --> T5["당일 09:05 KST\n주식선물 주문"]
 ```
 
 ### 결합 수식
@@ -72,25 +71,26 @@ h_mkt[t]     = clip(1 - sigma_target / sigma[t-1], 0, 1)
 
 ---
 
-## 3. 글로벌 미디어 지표 `h_gdelt` (GDELT DOC 2.0 API)
+## 3. 글로벌 미디어 지표 `h_gdelt` (BigQuery GKG)
 
 ### 수집 기준
-- **검색 쿼리**: `query = '"samsung electronics"'` (영문 구문 단일, `sourcelang` 필터 미적용 — GDELT가 기계번역된 한국어 기사도 자동 포함)
-- **요청 mode** (7일 청크당 2회 호출, 1시간 해상도 유지):
-  - `timelinevolraw`: 시간별 삼성전자 언급 기사 수(`value`) + 전체 기사 수(`norm`)
-  - `timelinetone`: 시간별 매칭 기사들의 평균 감성 톤(`value`, 음수일수록 부정)
-- **장전 컷오프**: `E(T) = 당일 07:00 KST (전날 22:00 UTC)`, 집계 구간 `I(T)`는 직전 거래일 컷오프 이후 ~ 당일 컷오프까지 (월요일·연휴는 직전 거래일부터 전체 합산)
-  - *실측 확인 (2026-12-04)*: 시간봉은 시작 시각 라벨이므로 집계 구간은 `E(T-1) <= ts_utc < E(T)`로 자른다. 기사 0건은 `status=zero`, 수집 기록이 없는 시간이 있으면 `status=missing`으로 구분한다.
-- **우선 백필**: **최근 5년 + 예열 보정 (`2021-12 ~ 2026-11`)**, 최신→과거 역순 이어받기
-  - 2022년 KRX 거래일(~246일)이 252일에 소폭 부족하므로 `2021-12`부터 시작해 2023년 첫 거래일부터 정확히 252거래일 예열 확보.
-  - 단일 순차 요청, 요청 간격 60초 유지 (실측상 5~10초 간격은 대부분 429), 429·비-JSON 시 60~300초 자동 백오프.
-  - 백필 전 `2022 · 2024 · 2026` 각 1주 샘플 점검 완료: 2026년 표본은 시간봉이 하루 9~22개만 있고 일 `norm` 합계가 2022·2024년보다 한 자릿수 작다. 백필 후 `nrm`·`hours_present` 추이로 저하 시점을 확인한다.
+- **원천**은 BigQuery의 `gdelt-bq.gdeltv2.gkg_partitioned`다. GDELT 처리 배치 시각을 UTC 시간봉으로 묶고, 각 시간봉의 웹 기사(`SourceCollectionIdentifier = 1`)를 URL 기준으로 중복 제거한다.
+- **기사 수와 톤**은 `V2Organizations`에 `Samsung Electronics`가 정확히 매칭되는 기사 수(`count`), 같은 시간봉의 전체 웹 기사 수(`norm`), 매칭 기사에서 유효한 `V2Tone` 첫 값의 평균(`tone`)으로 집계한다. 평균에 포함된 기사 수는 `tone_count`에 저장한다.
+- **집계 구간**은 직전 거래일 컷오프부터 당일 컷오프 직전까지 `[E(T-1), E(T))`다. `E(T)`는 당일 07:00 KST(전날 22:00 UTC)이고, 월요일이나 연휴 직후에는 직전 거래일 이후의 여러 날을 함께 합산한다. 전체 기사 수가 비는 시간봉이 하나라도 있으면 `missing`으로, 전체 기사 수가 모두 있고 삼성전자 기사 합계가 0이면 `zero`로 표시한다.
+
+### 백필 및 장전 수집
+
+기존 DOC API로는 마감 안에 5년치 시간봉을 수집하기 어려워 BigQuery GKG로 전환했다. 백테스트와 장전 작업에 동일한 집계 기준을 쓴다. 2022년 거래일만으로는 252거래일 예열 기간이 부족해 2021년 12월부터 백필했다. [집계 SQL과 적재 절차](../../backend/alt_hedge/README.md#bigquery-gkg로-뉴스-백필)
+
+`2021-12-01 ~ 2026-11-30` 거래일 계산에 필요한 43,824개 시간봉 중 원천 공백은 450시간이었다. 2026년 11월 1주 표본 168시간은 전체 추출에서 재현됐다. 2025년 6~7월의 장기 공백은 보고된 GKG 수집 중단 기간과 일치한다. 전체 1,222거래일 중 원천 공백이 걸친 17거래일은 `missing`으로 표시하고 `h_gdelt = 0`을 적용했다. [GKG 수집 중단 자료](https://arxiv.org/abs/2611.11316)
+
+장전 작업은 `[E(T-1), E(T))`의 시간봉을 조회해 `gdelt_gkg_hourly`에 저장한다. 08:00 KST 전에 전체 구간의 시간봉과 마지막 시간봉의 15분 배치 4개를 받으면 장전 신호에 반영한다. BigQuery API와 임시 SQLite로 2026-11-24 거래일을 재조회해 시간봉 24개가 5년 백필 결과와 일치함을 확인했다. 실제 장전 수집 지연은 운영 시각에 별도로 확인한다. [장전 설정](../../backend/alt_hedge/README.md#장전-gkg-조회-설정)
 
 ### 계산 공식
 ```text
-cnt     = Σ value_i                        # 구간 내 삼성전자 기사 수 합계
+cnt     = Σ count_i                       # 구간 내 삼성전자 기사 수 합계
 nrm     = Σ norm_i                         # 구간 내 전체 기사 수 합계
-tone    = Σ (tone_i × value_i) / cnt       # 기사 수 가중 평균 톤 (cnt == 0이면 결측)
+tone    = Σ (tone_i × tone_count_i) / Σ tone_count_i  # 유효 톤이 있는 매칭 기사만 평균
 lvr     = log((cnt + 1) / nrm)             # 전체 뉴스 대비 삼성전자 기사 비중(로그)
 
 p_T     = pct_252(-tone)                   # 최근 252거래일 톤 악화 백분위 (결측 시 0.5)
@@ -138,7 +138,7 @@ h_cb       = clip(delta_LM / cap, 0, 1) × 0.5 ^ (age / 5)
 | 항목 | 결정 |
 |---|---|
 | 현물 종가 출처 | 삼성전자(005930) 일봉은 FinanceDataReader에서 받는다 (NH선물 API에는 현물 주식 시세가 없음) |
-| 자동 실행 | cron 또는 launchd가 거래일 작업 명령을 정해진 시각에 실행한다 (상시 스케줄러 프로세스 없음) |
+| 자동 실행 | Windows 작업 스케줄러, cron 또는 launchd가 거래일 작업 명령을 정해진 시각에 실행한다 |
 | GDELT 미수집 | `08:00 KST`까지 수집하지 못한 날은 `h_gdelt = 0`으로 계산하고 `flags`에 수집 실패를 남긴다 |
 | 현물 종가 결측 | 직전 거래일 종가가 없으면 그날 신호를 계산하지 않고 리밸런싱하지 않는다 |
 | LM 사전 버전 | 백테스트와 라이브 모두 2022년 이전 공개 버전 하나로 고정한다 (`LM_2020`, SRAF 2020 Master Dictionary) |
@@ -152,8 +152,8 @@ h_cb       = clip(delta_LM / cap, 0, 1) × 0.5 ^ (age / 5)
 
 ## 6. 확정 현황 및 남은 항목
 
-- [x] 1. 글로벌 미디어 지표 (`h_gdelt`) — Astra HIGH 디테일 보완 완료
-- [x] 2. 중앙은행 지표 (`h_cb`, Fed FOMC 단일) — Astra HIGH 디테일 보완 완료
+- [x] 1. 글로벌 미디어 지표 (`h_gdelt`)
+- [x] 2. 중앙은행 지표 (`h_cb`, Fed FOMC 단일)
 - [x] 3. 대체지표 결합 (`h_alt`, Noisy-OR) 및 최종 결합 (`h = max(h_mkt, h_alt)`)
 - [x] 4. 시장 기본 헤지 벤치마크 (`h_mkt`, EWMA 0.94 변동성 타게팅)
 - [x] 5. 백테스트 구간·비교 대조군 및 체결·롤오버·거래비용 규칙 (아래 표)

@@ -16,6 +16,7 @@ flags (쉼표 구분):
 | spot_missing | 직전 거래일 종가 없음 → h, N_target NULL, 리밸런싱 없음 (§5) |
 | mkt_warmup | EWMA·목표변동성 미확정으로 h_mkt NaN → h_mkt 없이 h = h_alt |
 | gdelt_missing | GDELT 미수집 → h_gdelt = 0 (§5) |
+| gdelt_gkg | 해당 실행에서 BigQuery GKG 시간봉 사용 |
 | gdelt_zero | 구간 기사 0건 |
 | gdelt_na | 상태는 정상이나 h_gdelt NaN(백분위 이력 부족 등) → h_gdelt = 0 |
 | cb_score_missing | 반영 대상 성명서에 `lm_version` 점수 행 없음 → h_cb = 0 |
@@ -128,6 +129,11 @@ def _sigma_after_close(closes: pd.Series, cfg: dict[str, Any]) -> pd.DataFrame:
 
 def _load_gdelt(conn: sqlite3.Connection, start: date, end: date, cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     hist_start = start - timedelta(days=GDELT_HISTORY_DAYS)
+    source = cfg.get("gdelt_history_source", "doc")
+    if source == "gkg" and not conn.execute(
+        "SELECT 1 FROM gdelt_gkg_hourly WHERE norm IS NOT NULL LIMIT 1"
+    ).fetchone():
+        raise ValueError("BigQuery GKG 시간봉이 없습니다. 먼저 gdelt import-gkg 명령으로 CSV를 적재하세요.")
     df = gdelt_mod.compute_daily_gdelt_metrics(
         conn,
         hist_start,
@@ -135,6 +141,7 @@ def _load_gdelt(conn: sqlite3.Connection, start: date, end: date, cfg: dict[str,
         end_offset_hours=int(cfg.get("gdelt_end_offset_hours", 1)),
         pct_window=int(cfg.get("pct_window", 252)),
         tone_threshold=float(cfg.get("gdelt_tone_threshold", 0.75)),
+        source=source,
     )
     out: dict[str, dict[str, Any]] = {}
     if df is None or df.empty:
@@ -264,7 +271,8 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
 
     closes = _load_spot_closes(conn, str(cfg.get("spot_start", "2022-01-01")))
     mkt = _sigma_after_close(closes, cfg)
-    gd = _load_gdelt(conn, d_start, d_end, cfg)
+    unavailable_date = cfg.get("gdelt_unavailable_date")
+    gd = {} if unavailable_date == d_start.isoformat() and d_start == d_end else _load_gdelt(conn, d_start, d_end, cfg)
 
     band = float(cfg.get("rebalance_band", 0.10))
     cap = float(cfg.get("cb_cap", 0.02))
@@ -281,7 +289,9 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
         rec["date"] = ts
 
         # h_gdelt
-        g = gd.get(ts)
+        if cfg.get("gdelt_history_source") == "gkg":
+            flags.append("gdelt_gkg")
+        g = None if ts == unavailable_date else gd.get(ts)
         status = g["status"] if g else "missing"
         if g:
             rec["p_T"], rec["p_V"] = g["p_T"], g["p_V"]
@@ -405,6 +415,8 @@ def _build_cli() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_text)
         p.add_argument("--start", required=True, help="시작 거래일 YYYY-MM-DD")
         p.add_argument("--end", default=None, help="종료 거래일 YYYY-MM-DD (기본: start)")
+        if name == "run":
+            p.add_argument("--gdelt-source", choices=gdelt_mod.HISTORY_SOURCES)
     return parser
 
 
@@ -416,7 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     end = args.end or args.start
     try:
         if args.cmd == "run":
-            df = run(conn, args.start, end, cfg)
+            source = args.gdelt_source or cfg.get("gdelt_history_source", "doc")
+            df = run(conn, args.start, end, {**cfg, "gdelt_history_source": source})
             if df.empty:
                 print(f"{args.start} ~ {end} 구간에 KRX 거래일이 없습니다.")
                 return 0

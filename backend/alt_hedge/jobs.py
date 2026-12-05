@@ -1,6 +1,6 @@
 """거래일 T 일별 작업 러너 (`job_runs` 기록).
 
-cron·launchd가 정해진 시각에 한 번씩 실행한다 (상시 스케줄러 없음, 설계 §5).
+OS 스케줄러가 정해진 시각에 한 번씩 실행한다 (상시 스케줄러 없음, 설계 §5).
 주문 실행은 범위에서 제외한다.
 
 | 단계 | 하는 일 | 실패 시 신호 처리 |
@@ -29,6 +29,7 @@ cron·launchd가 정해진 시각에 한 번씩 실행한다 (상시 스케줄�
 
 from __future__ import annotations
 
+import errno
 import logging
 import sqlite3
 import time as _time
@@ -43,10 +44,13 @@ from alt_hedge.collect import fomc as fomc_mod
 from alt_hedge.collect import futures as futures_mod
 from alt_hedge.collect import gdelt as gdelt_mod
 from alt_hedge.collect import market as market_mod
+from alt_hedge.collect.nh import load_settings
 
-try:  # macOS·Linux 전용. Windows에서는 잠금 없이 실행한다.
+try:
     import fcntl
-except ImportError:  # pragma: no cover
+except ImportError:  # Windows
+    import msvcrt
+
     fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
@@ -169,10 +173,14 @@ def _record(
 
 def step_spot(ctx: JobContext) -> str:
     prev = previous_session(ctx.trade_date)
+    last = ctx.conn.execute(
+        "SELECT MAX(date) FROM market_daily WHERE date <= ? AND spot_close > 0", (prev.isoformat(),)
+    ).fetchone()[0]
+    start = prev - timedelta(days=market_mod.DAILY_LOOKBACK_DAYS)
+    if last is not None:
+        start = min(start, date.fromisoformat(last) + timedelta(days=1))
     # 장중 미확정 봉을 저장하지 않도록 직전 거래일까지만 받는다.
-    res = market_mod.collect_spot(
-        ctx.conn, prev - timedelta(days=market_mod.DAILY_LOOKBACK_DAYS), prev, ctx.cfg
-    )
+    res = market_mod.collect_spot(ctx.conn, start, prev, ctx.cfg)
     row = ctx.conn.execute(
         "SELECT spot_close FROM market_daily WHERE date = ? AND spot_close IS NOT NULL", (prev.isoformat(),)
     ).fetchone()
@@ -181,12 +189,21 @@ def step_spot(ctx: JobContext) -> str:
     return f"prev={prev} close={row[0]} upserted={res.get('upserted')}"
 
 
+def nh_client(cfg: dict[str, Any]) -> futures_mod.NHClient:
+    return futures_mod.NHClient(settings=load_settings(cfg.get("nh_env_file")))
+
+
 def step_futures(ctx: JobContext) -> str:
     prev = previous_session(ctx.trade_date)
-    client = ctx.extras.get("nh_client") or futures_mod.NHClient()
+    client = ctx.extras.get("nh_client") or nh_client(ctx.cfg)
     res = futures_mod.collect_daily(
         ctx.conn, client, prev, roll_days_before_expiry=int(ctx.cfg.get("roll_days_before_expiry", 2))
     )
+    if not ctx.conn.execute(
+        "SELECT 1 FROM futures_daily WHERE date = ? AND fut_code = ? AND open > 0 AND close > 0 AND volume > 0",
+        (prev.isoformat(), res["front"]),
+    ).fetchone():
+        raise StepError(f"직전 거래일 {prev} 선물 {res['front']} 유효 일봉 없음")
     cont = res.get("continuous", {})
     return f"prev={prev} front={res.get('front')} contracts={res.get('contracts')} cont_stored={cont.get('stored')}"
 
@@ -212,6 +229,11 @@ def step_fomc(ctx: JobContext) -> str:
 
 def step_gdelt(ctx: JobContext) -> str:
     res = gdelt_mod.collect_for_trade_date(ctx.conn, ctx.trade_date, ctx.cfg, enforce_deadline=not ctx.force)
+    source = ctx.cfg.get("gdelt_history_source", "doc")
+    if source == "gkg":
+        info = res["gkg"]
+        return (f"source=gkg received_at={info['received_at']} job_id={info['job_id']} "
+                f"hours={info['row_count']} last_batches={info['last_batches']}")
     df = gdelt_mod.compute_daily_gdelt_metrics(
         ctx.conn,
         ctx.trade_date,
@@ -219,6 +241,7 @@ def step_gdelt(ctx: JobContext) -> str:
         end_offset_hours=int(ctx.cfg.get("gdelt_end_offset_hours", 1)),
         pct_window=int(ctx.cfg.get("pct_window", 252)),
         tone_threshold=float(ctx.cfg.get("gdelt_tone_threshold", 0.75)),
+        source=source,
     )
     status = str(df["status"].iloc[0]) if df is not None and not df.empty and "status" in df.columns else "missing"
     rows = {m: (v or {}).get("row_count") for m, v in (res or {}).items()}
@@ -228,12 +251,34 @@ def step_gdelt(ctx: JobContext) -> str:
 
 
 def step_signals(ctx: JobContext) -> str:
-    df = pipeline.run(ctx.conn, ctx.trade_date, ctx.trade_date, ctx.cfg)
+    cfg = ctx.cfg
+    if cfg.get("gdelt_history_source") == "gkg" and not ctx.force:
+        job = get_status(ctx.conn, ctx.trade_date).get("gdelt", {})
+        if not _gkg_received_in_time(job, ctx.trade_date, cfg):
+            cfg = {**cfg, "gdelt_unavailable_date": ctx.trade_date.isoformat()}
+    df = pipeline.run(ctx.conn, ctx.trade_date, ctx.trade_date, cfg)
     if df is None or df.empty:
         raise StepError("신호 행이 계산되지 않음")
     rec = df.iloc[-1]
     n = rec["N_target"]
+    if "spot_missing" in (rec["flags"] or "").split(","):
+        # pipeline.run이 저장한 거래 보류 행은 상태 확인에 사용한다.
+        raise StepError("직전 거래일 현물 종가 없음 (리밸런싱 보류)")
     return f"h={rec['h']} N_target={None if n is None or str(n) == '<NA>' else int(n)} flags={rec['flags'] or ''}"
+
+
+def _gkg_received_in_time(job: dict[str, Any], trade_date: date, cfg: dict[str, Any]) -> bool:
+    message = job.get("message") or ""
+    prefix = "source=gkg received_at="
+    if job.get("status") != "ok" or not message.startswith(prefix):
+        return False
+    try:
+        received = datetime.fromisoformat(message.removeprefix(prefix).partition(" ")[0])
+    except ValueError:
+        return False
+    cutoff = gdelt_mod.cutoff_utc_for_trade_date(trade_date, int(cfg.get("gdelt_end_offset_hours", 1)))
+    deadline = gdelt_mod.deadline_utc_for_trade_date(trade_date, str(cfg.get("gdelt_deadline", "08:00")))
+    return received.tzinfo is not None and cutoff <= received < deadline
 
 
 STEP_FUNCS: dict[str, StepFn] = {
@@ -253,24 +298,32 @@ STEP_FUNCS: dict[str, StepFn] = {
 @contextmanager
 def job_lock(lock_path: Path, timeout_sec: float = LOCK_TIMEOUT_SEC) -> Iterator[None]:
     """같은 DB에 대한 작업을 직렬화한다 (prepare·morning 07:00 동시 실행 대비)."""
-    if fcntl is None:
-        yield
-        return
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("w") as f:
+    with lock_path.open("a+b") as f:
+        f.seek(0)
         deadline = _time.monotonic() + timeout_sec
         while True:
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if fcntl is None:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except BlockingIOError:
-                if _time.monotonic() >= deadline:
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                remaining = deadline - _time.monotonic()
+                if remaining <= 0:
                     raise LockTimeout(f"잠금 대기 {timeout_sec:.0f}초 초과: {lock_path}")
-                _time.sleep(5)
+                _time.sleep(min(5, remaining))
         try:
             yield
         finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            if fcntl is None:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def log_dir_for(cfg: dict[str, Any]) -> Path:
@@ -343,6 +396,16 @@ def run_job(
     funcs = step_funcs or STEP_FUNCS
     status = get_status(conn, t)
     steps = plan_steps(status, phase=phase, only=only, retry_failed=retry_failed)
+    use_gkg = cfg.get("gdelt_history_source") == "gkg"
+    deadline = gdelt_mod.deadline_utc_for_trade_date(t, str(cfg.get("gdelt_deadline", "08:00"))) if use_gkg else None
+    preserve_decision = deadline is not None and not force and status.get("signals", {}).get("status") == "ok"
+    if use_gkg:
+        if preserve_decision and now_kst() >= deadline:
+            steps = [step for step in steps if step not in {"gdelt", "signals"}]
+        elif not force and "gdelt" in steps and _gkg_received_in_time(status.get("gdelt", {}), t, cfg):
+            steps.remove("gdelt")
+        elif only is None and "gdelt" in steps and "signals" not in steps:
+            steps.append("signals")
     results: dict[str, str] = {}
 
     if not is_session(t):
@@ -356,6 +419,8 @@ def run_job(
     ctx = JobContext(conn=conn, cfg=cfg, trade_date=t, force=force, extras=extras or {})
     logger.info("거래일 %s phase=%s only=%s steps=%s", t, phase, only, ",".join(steps) or "-")
     for s in steps:
+        if s == "signals" and preserve_decision and now_kst() >= deadline:
+            continue
         started = _ts()
         _record(conn, t, s, "running", started_at=started, finished_at=None, message=None)
         try:

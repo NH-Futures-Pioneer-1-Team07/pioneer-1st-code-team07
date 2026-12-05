@@ -5,3 +5,4 @@ exchange_calendars>=4.5
 pytest>=8.0
 finance-datareader>=0.9.90
 beautifulsoup4>=4.12
+google-cloud-bigquery>=3.25

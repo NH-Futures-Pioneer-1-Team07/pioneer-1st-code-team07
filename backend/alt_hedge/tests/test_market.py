@@ -113,7 +113,7 @@ def test_missing_spot_sessions(conn) -> None:
 def test_cli_check_reports_missing(conn, tmp_path: Path, capsys) -> None:
     db_path = tmp_path / "cli.db"
     cfg_path = tmp_path / "config.yaml"
-    cfg_path.write_text(f'db_path: "{db_path}"\nspot_symbol: "005930"\n', encoding="utf-8")
+    cfg_path.write_text(f'db_path: "{db_path.as_posix()}"\nspot_symbol: "005930"\n', encoding="utf-8")
     rc = market.main(["--config", str(cfg_path), "check", "--start", "2024-01-02", "--end", "2024-01-03"])
     out = capsys.readouterr().out
     assert rc == 1

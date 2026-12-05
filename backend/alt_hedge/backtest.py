@@ -133,8 +133,10 @@ def _load_spot(conn: sqlite3.Connection, start: str, end: str) -> list[tuple[str
 def _load_futures(conn: sqlite3.Connection, start: str, end: str) -> dict[tuple[str, str], dict[str, float | None]]:
     """(date, expiry) → {open, close}. 월물 행이 같은 만기의 CONT 행보다 우선한다."""
     rows = conn.execute(
-        "SELECT date, fut_code, expiry, open, close FROM futures_daily "
+        "SELECT date, fut_code, expiry, CASE WHEN open > 0 THEN open END, CASE WHEN close > 0 THEN close END "
+        "FROM futures_daily "
         "WHERE date >= ? AND date <= ? AND expiry IS NOT NULL "
+        "AND (volume IS NULL OR volume > 0) "
         "ORDER BY CASE WHEN fut_code = ? THEN 0 ELSE 1 END",
         (start, end, fut_mod.CONT_CODE),
     ).fetchall()
@@ -655,13 +657,35 @@ def _build_cli() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_saved_signals(conn: sqlite3.Connection, cfg: dict[str, Any], start: str, end: str) -> None:
+    sessions = fut_mod.sessions_between(_parse_date(start), _parse_date(end))
+    signals = _load_signals(conn, start, end)
+    dates = [session.isoformat() for session in sessions]
+    use_gkg = cfg.get("gdelt_history_source") == "gkg"
+    missing = [
+        day for day in dates
+        if day not in signals or use_gkg != ("gdelt_gkg" in signals[day]["flags"].split(","))
+    ]
+    if missing:
+        raise ValueError(
+            f"현재 설정으로 계산한 신호 누락 {len(missing)}거래일 (첫 날짜 {missing[0]}). "
+            "먼저 alt_hedge.pipeline run으로 같은 기간의 신호를 저장하세요."
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_cli().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     cfg = load_config(args.config)
+    start = _parse_date(args.start or cfg.get("backtest_start", DEFAULT_PERIODS["train"][0])).isoformat()
+    end = _parse_date(args.end or cfg.get("backtest_end", DEFAULT_PERIODS["validation"][1])).isoformat()
     conn = init_db(cfg["db_path"])
     try:
-        results = run_backtest(conn, cfg, args.start, args.end, price_source=args.price_source)
+        _check_saved_signals(conn, cfg, start, end)
+        results = run_backtest(conn, cfg, start, end, price_source=args.price_source)
+    except ValueError as error:
+        logger.error("%s", error)
+        return 1
     finally:
         conn.close()
     out = Path(args.out) if args.out else DEFAULT_OUT_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}_{args.price_source}"
