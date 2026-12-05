@@ -44,8 +44,8 @@ class FakeClock:
         return self.now
 
 
-async def _drive(clock, runner, *, advance_to: datetime | None = None):
-    sched = DailyJobScheduler({"db_path": "unused"}, clock=clock, runner=runner, poll_seconds=0.01)
+async def _drive(clock, runner, *, advance_to: datetime | None = None, recover=None):
+    sched = DailyJobScheduler({"db_path": "unused"}, clock=clock, runner=runner, recover=recover, poll_seconds=0.01)
     sched.start()
     await asyncio.sleep(0.05)
     if advance_to is not None:
@@ -98,3 +98,30 @@ def test_run_slot_runs_each_phase_with_lock(tmp_path, monkeypatch):
     assert calls == [("2026-12-03", "prepare", True), ("2026-12-03", "morning", False)]
     assert out == {"prepare": {"spot": "ok"}, "morning": {"spot": "ok"}}
     assert (tmp_path / "logs" / "jobs-20261203.log").exists()
+
+
+def test_scheduler_runs_due_slot_before_recovery():
+    order = []
+    clock = FakeClock(kst("2026-12-03T07:20"))
+    asyncio.run(_drive(clock, lambda slot, cfg: order.append(("slot", slot.at)),
+                       recover=lambda cfg: order.append(("recover",))))
+    assert order == [("slot", MORNING.at), ("recover",)]
+
+
+def test_scheduler_runs_slot_that_came_due_during_recovery():
+    order = []
+    clock = FakeClock(kst("2026-12-03T06:50"))
+
+    def recover(cfg):
+        order.append(("recover",))
+        clock.now = kst("2026-12-03T07:05")  # 복구가 정시를 넘김
+
+    asyncio.run(_drive(clock, lambda slot, cfg: order.append(("slot", slot.at)), recover=recover))
+    assert order == [("recover",), ("slot", MORNING.at)]
+
+
+def test_scheduler_recovers_even_outside_windows():
+    order = []
+    clock = FakeClock(kst("2026-12-03T13:00"))
+    asyncio.run(_drive(clock, lambda slot, cfg: order.append("slot"), recover=lambda cfg: order.append("recover")))
+    assert order == ["recover"]

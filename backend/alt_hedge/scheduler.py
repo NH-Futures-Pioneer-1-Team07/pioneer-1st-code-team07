@@ -5,6 +5,8 @@
 | 07:00 | prepare(`retry_failed`) → morning | 07:00 ~ 08:00 (GDELT 마감 전) |
 | 18:00 | prepare(`retry_failed`) | 18:00 ~ 24:00 |
 
+- 서버가 시작하면 실행 범위 안의 슬롯을 먼저 실행하고, 이어서 `recovery.recover`로 꺼져 있던 동안 빠진
+  데이터와 신호를 채운다.
 - 작업은 이벤트 루프를 막지 않도록 별도 데몬 스레드에서 실행한다.
 - 같은 DB 작업은 `jobs.job_lock`으로 한 번에 하나만 실행된다 (CLI `daily`와도 겹치지 않는다).
 - 휴장일은 `jobs.run_job`이 `skipped`로 기록한다.
@@ -21,7 +23,7 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from alt_hedge import jobs
+from alt_hedge import jobs, recovery
 from alt_hedge.config import load_config
 from alt_hedge.db import init_db
 
@@ -115,7 +117,22 @@ def run_slot(slot: Slot, cfg: dict[str, Any]) -> dict[str, dict[str, str]]:
     return out
 
 
+def run_recovery(cfg: dict[str, Any]) -> dict[str, str]:
+    """잠금을 잡고 빠진 데이터·신호를 복구한다."""
+    lock_path = Path(cfg["db_path"]).parent / "jobs.lock"
+    with _job_log(cfg, jobs.now_kst().date()):
+        with jobs.job_lock(lock_path):
+            conn = init_db(cfg["db_path"])
+            try:
+                out = recovery.recover(conn, cfg)
+            finally:
+                conn.close()
+        logger.info("복구 결과 %s", out)
+    return out
+
+
 SlotRunner = Callable[[Slot, dict[str, Any]], Any]
+RecoveryRunner = Callable[[dict[str, Any]], Any]
 
 
 class DailyJobScheduler:
@@ -127,11 +144,14 @@ class DailyJobScheduler:
         *,
         clock: Callable[[], datetime] = jobs.now_kst,
         runner: SlotRunner = run_slot,
+        recover: RecoveryRunner | None = run_recovery,
         poll_seconds: float = POLL_SECONDS,
     ) -> None:
         self.cfg = cfg if cfg is not None else load_config()
         self._clock = clock
         self._runner = runner
+        self._recover = recover
+        self._done: set[tuple[Any, time]] = set()
         self._poll = poll_seconds
         self._task: asyncio.Task[None] | None = None
 
@@ -150,21 +170,34 @@ class DailyJobScheduler:
         self._task = None
 
     async def _loop(self) -> None:
-        slot = due_slot(self._clock())
-        if slot is not None:
-            logger.info("서버 시작 시각이 %s 실행 범위 안이라 바로 실행", slot.at)
-            await self._run(slot)
+        await self._run_due("서버 시작 시각이 %s 실행 범위 안이라 바로 실행")
+        if self._recover is not None:
+            await self._in_thread(lambda: self._recover(self.cfg), "빠진 데이터 복구")
         while True:
+            # 복구가 길어져 정시를 지났어도 실행 범위 안이면 실행한다.
+            await self._run_due("%s 작업 실행")
             when, slot = next_slot(self._clock())
             logger.info("다음 일별 작업 %s", when.isoformat(timespec="minutes"))
             while (remaining := (when - self._clock()).total_seconds()) > 0:
                 await asyncio.sleep(min(self._poll, remaining))
             if self._clock() >= datetime.combine(when.date(), slot.run_until, KST):
                 logger.warning("%s 작업 실행 범위가 지나 건너뜀", when.isoformat(timespec="minutes"))
-                continue
-            await self._run(slot)
+                self._done.add((when.date(), slot.at))
+
+    async def _run_due(self, message: str) -> None:
+        now = self._clock()
+        slot = due_slot(now)
+        key = (now.astimezone(KST).date(), slot.at) if slot else None
+        if slot is None or key in self._done:
+            return
+        logger.info(message, slot.at)
+        self._done.add(key)
+        await self._run(slot)
 
     async def _run(self, slot: Slot) -> None:
+        await self._in_thread(lambda: self._runner(slot, self.cfg), f"일별 작업 슬롯 {slot.at}")
+
+    async def _in_thread(self, fn: Callable[[], Any], label: str) -> None:
         loop = asyncio.get_running_loop()
         done: asyncio.Future[Any] = loop.create_future()
 
@@ -179,7 +212,7 @@ class DailyJobScheduler:
         def target() -> None:
             result, error = None, None
             try:
-                result = self._runner(slot, self.cfg)
+                result = fn()
             except BaseException as exc:  # 스레드 예외를 이벤트 루프로 넘긴다
                 error = exc
             try:
@@ -192,7 +225,7 @@ class DailyJobScheduler:
         try:
             await done
         except Exception:
-            logger.exception("일별 작업 슬롯 %s 실행 중 오류", slot.at)
+            logger.exception("%s 중 오류", label)
 
 
 def _ensure_console_log() -> None:

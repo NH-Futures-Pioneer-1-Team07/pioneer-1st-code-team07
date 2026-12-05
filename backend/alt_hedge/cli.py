@@ -7,6 +7,7 @@
 | coverage | 거래일별 소스 가용 여부와 결측 수 요약 |
 | status | 거래일 T의 `job_runs` 출력 |
 | daily | 거래일 T 일별 작업 실행 (`jobs.run_job`) |
+| recover | 마지막 신호 이후 빠진 원천 데이터·신호 복구 (`recovery.recover`, 서버 시작 시 자동 실행) |
 """
 
 from __future__ import annotations
@@ -257,6 +258,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="거래일 T의 job_runs 출력")
     p.add_argument("--date", required=True)
 
+    sub.add_parser("recover", help="빠진 원천 데이터·신호 복구")
+
     p = sub.add_parser("daily", help="거래일 T 일별 작업 실행")
     p.add_argument("--date", default=None, help="거래일 YYYY-MM-DD (기본: phase별 규칙, jobs.default_trade_date)")
     p.add_argument("--phase", choices=sorted(jobs.PHASES), default="all")
@@ -271,6 +274,13 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     if args.cmd == "daily":
         return cmd_daily(cfg, args)
+    if args.cmd == "recover":
+        from alt_hedge.scheduler import _ensure_console_log, run_recovery
+
+        _ensure_console_log()
+        out = run_recovery(cfg)
+        print(json.dumps(out, ensure_ascii=False))
+        return 1 if any(v.startswith("failed") for v in out.values()) else 0
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,

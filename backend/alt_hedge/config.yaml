@@ -29,6 +29,9 @@ gdelt_backfill_reverse: true
 gdelt_tone_threshold: 0.75
 pct_window: 252
 
+# 서버 시작 시 최근 N일 안에서 신호가 빠진 거래일의 데이터·신호를 복구
+recovery_max_days: 90
+
 # FOMC 성명서 수집 시작일 (2021년 마지막 FOMC 포함)
 fomc_start: "2021-12-01"
 
