@@ -416,3 +416,158 @@ export interface SweepTrades {
   trades: SweepTrade[];
   fills: SweepFill[];
 }
+
+/** 7주차 삼성전자 동적 헤지: 거래일 하루의 GDELT 집계. */
+export interface HedgeGdelt {
+  cnt: number | null;
+  nrm: number | null;
+  tone: number | null;
+  lvr: number | null;
+  hours_present: number | null;
+  status: "ok" | "zero" | "missing" | string;
+}
+
+/** 거래일 T 08:00 KST에 결정한 헤지 신호 한 행. 결측은 null이다. */
+export interface HedgeSignalRow {
+  date: string;
+  spot_close: number | null;
+  spot_close_prev: number | null;
+  sigma_prev: number | null;
+  sigma_target: number | null;
+  h_mkt: number | null;
+  p_T: number | null;
+  p_V: number | null;
+  h_gdelt: number | null;
+  h_cb: number | null;
+  cb_doc_date: string | null;
+  cb_age: number | null;
+  h_alt: number | null;
+  h: number | null;
+  N_target: number | null;
+  flags: string[];
+  binding: "h_mkt" | "h_alt" | "tie" | null;
+  gdelt: HedgeGdelt | null;
+}
+
+export interface HedgeParams {
+  shares_held: number;
+  contract_multiplier: number;
+  rebalance_band: number;
+  ewma_lambda: number;
+  train_start: string;
+  train_end: string;
+  pct_window: number;
+  gdelt_tone_threshold: number;
+  cb_cap: number;
+  cb_half_life_days: number;
+  lm_version: string;
+  cost_rate: number;
+  roll_days_before_expiry: number;
+}
+
+export interface HedgeFreshness {
+  spot: string | null;
+  futures: string | null;
+  fomc: string | null;
+  gdelt: string | null;
+  signals: string | null;
+}
+
+export interface HedgeOverview {
+  as_of: string;
+  params: HedgeParams;
+  latest: HedgeSignalRow | null;
+  previous: HedgeSignalRow | null;
+  contract: { expiry: string; label: string } | null;
+  freshness: HedgeFreshness;
+  scheduler: { enabled: boolean; next_run: string | null; next_label: string | null };
+}
+
+export interface HedgeFomcRow {
+  doc_date: string;
+  release_utc: string | null;
+  effective_date: string | null;
+  url: string | null;
+  word_count: number | null;
+  lm_count: number | null;
+  lm_rate: number | null;
+  delta_lm: number | null;
+  h_cb_peak: number | null;
+}
+
+export interface HedgeFomc {
+  version: string;
+  cap: number;
+  half_life_days: number;
+  rows: HedgeFomcRow[];
+}
+
+export type HedgeStrategyId = "strategy" | "no_hedge" | "h_mkt_only";
+export type HedgePeriodId = "train" | "validation" | "full";
+
+export interface HedgeBacktestMetric {
+  period: HedgePeriodId | string;
+  strategy: HedgeStrategyId | string;
+  start: string | null;
+  end: string | null;
+  days: number | null;
+  total_return: number | null;
+  ann_vol: number | null;
+  max_drawdown: number | null;
+  worst_day: number | null;
+  worst_day_date: string | null;
+  avg_hedge_ratio: number | null;
+  trade_days: number | null;
+  fills: number | null;
+  rolls: number | null;
+  contracts_traded: number | null;
+  total_cost: number | null;
+  spot_pnl: number | null;
+  fut_pnl: number | null;
+  total_pnl: number | null;
+  proxy_days: number | null;
+  signal_hold_days: number | null;
+}
+
+export interface HedgeSignalStats {
+  period: HedgePeriodId | string;
+  days: number | null;
+  signal_days: number | null;
+  n_target_null_days: number | null;
+  h_gdelt_pos_days: number | null;
+  h_gdelt_pos_freq: number | null;
+  h_gdelt_pos_up_days: number | null;
+  h_gdelt_pos_up_share: number | null;
+  up_day_share: number | null;
+  h_cb_pos_days: number | null;
+  h_alt_gt_h_mkt_days: number | null;
+}
+
+export interface HedgeBacktestDay {
+  date: string;
+  equity: Partial<Record<HedgeStrategyId, number | null>>;
+  n: Partial<Record<HedgeStrategyId, number | null>>;
+  cost: Partial<Record<HedgeStrategyId, number | null>>;
+  roll: boolean;
+  proxy: boolean;
+}
+
+export interface HedgeBacktest {
+  params: Record<string, unknown>;
+  periods: Partial<Record<HedgePeriodId, [string, string]>>;
+  strategies: { id: HedgeStrategyId | string; label: string }[];
+  metrics: HedgeBacktestMetric[];
+  signal_stats: HedgeSignalStats[];
+  daily: HedgeBacktestDay[];
+}
+
+export type HedgeJobStatus = "ok" | "failed" | "running" | "skipped";
+
+export interface HedgeJobRun {
+  trade_date: string;
+  step: string;
+  status: HedgeJobStatus | string;
+  started_at: string | null;
+  finished_at: string | null;
+  message: string | null;
+}
