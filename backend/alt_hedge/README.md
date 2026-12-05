@@ -21,6 +21,7 @@
 | `cli.py` | 운영 명령 (bootstrap, backfill, coverage, status, daily) | `python -m alt_hedge.cli` |
 | `scheduler.py` | 백엔드 서버 실행 중 일별 작업을 정해진 시각에 실행 | `uv run uvicorn app.main:create_app --factory` |
 | `recovery.py` | 서버가 꺼져 있던 동안 빠진 원천 데이터·신호 복구 (서버 시작 시 자동) | `python -m alt_hedge.cli recover` |
+| `dashboard.py` | 대시보드 API(`/api/hedge`)용 읽기 전용 조회 | 백엔드 서버 |
 
 ## 설치와 테스트
 
@@ -161,6 +162,33 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 - BigQuery 프로젝트 ID는 셸의 `GDELT_BIGQUERY_PROJECT` 또는 `backend/.env`의 `GDELT_BIGQUERY_PROJECT`로 지정한다.
 - `backend/.env`에 `ALT_HEDGE_SCHEDULER=false`를 넣으면 스케줄러를 끈다.
 - 서버를 시작하기 전에 `alt cli bootstrap`으로 원천 데이터를 넣어 둔다.
+
+## API
+
+백엔드 서버가 `app/api/hedge.py`로 대시보드용 읽기 전용 API를 연다. 요청마다 `config.yaml`의 `db_path`를 열어 읽고 닫으며 외부 API를 부르거나 데이터를 쓰지 않는다. 결측 숫자는 `null`, 날짜는 `YYYY-MM-DD`(KST 거래일)다.
+
+| 요청 | 내용 |
+|---|---|
+| `GET /api/hedge/overview` | `as_of`, 주요 설정(`params`), `signals_daily` 마지막 행(`latest`)과 직전 행(`previous`), `latest.date`에 보유할 월물(`contract`: `expiry`, `label`), 원천별 최신일(`freshness`: `spot`, `futures`, `fomc`, `gdelt`(UTC 시각), `signals`), 스케줄러(`scheduler`: `enabled`, `next_run`, `next_label`) |
+| `GET /api/hedge/signals?start=&end=` | 거래일별 신호 `rows`(날짜 오름차순). `start`·`end`는 선택(YYYY-MM-DD, 형식이 틀리면 `400`) |
+| `GET /api/hedge/fomc` | `version`, `cap`, `half_life_days`와 성명서별 `rows`(날짜 내림차순): `doc_date`, `release_utc`, `effective_date`(반영 시작일), `url`, `word_count`, `lm_count`, `lm_rate`, `delta_lm`, `h_cb_peak`(반영 첫날 h_cb) |
+| `GET /api/hedge/jobs?limit=` | `job_runs` 기록 `rows`. 거래일 내림차순, 같은 날은 spot·futures·fomc·gdelt·signals 순. `limit` 1~1000(기본 60) |
+| `GET /api/hedge/backtest?price_source=` | `price_source`는 `futures`(기본) 또는 `spot`. `params`, `periods`, `strategies`(`id`, `label`), `metrics`(기간×전략), `signal_stats`(기간별), `daily`(날짜별 `equity`·`n`·`cost`(무헤지 제외) 전략별 값과 `roll`·`proxy`). 신호나 현물 종가가 없으면 `400` |
+
+신호 행(`latest`, `previous`, `rows`)은 `signals_daily` 열에 다음을 더한다.
+
+| 필드 | 내용 |
+|---|---|
+| `spot_close` | 그 거래일 현물 종가 (아직 없으면 `null`) |
+| `spot_close_prev` | 직전 KRX 거래일 현물 종가 (h_mkt 계산 기준) |
+| `flags` | 쉼표 구분 문자열을 배열로 나눈 값 |
+| `binding` | h를 결정한 쪽: `h_mkt`, `h_alt`, `tie`(차이 1e-12 미만). h_mkt가 없으면 `h_alt`, h가 없으면 `null` |
+| `gdelt` | `compute_daily_gdelt_metrics`의 그날 구간 원본 지표 `cnt`, `nrm`, `tone`, `lvr`, `hours_present`, `status`(`ok`·`zero`·`missing`) |
+
+- 백테스트 기간은 `config.yaml`의 `backtest_start`~`backtest_end`이고 `periods`도 설정값 그대로다.
+- `daily`의 `roll`·`proxy`는 전략(`strategy`) 행 기준이다.
+- 백테스트 결과는 신호 행 수·마지막 날짜와 DB·WAL 파일 수정 시각이 같으면 서버 메모리에 보관한 결과를 다시 쓴다.
+- 서버가 처음 DB를 열 때 표가 없으면 `init_db`로 만든다.
 
 ## 데이터 위치
 

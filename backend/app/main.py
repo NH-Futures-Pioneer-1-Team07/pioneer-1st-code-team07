@@ -3,7 +3,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import backtests, health, market, reports, runs, strategies, stream, sweeps, trading
+from alt_hedge.config import load_config as load_alt_hedge_config
+from app.api import backtests, health, hedge, market, reports, runs, strategies, stream, sweeps, trading
 from app.config import Settings, load_settings
 from app.nh.domestic.market import MarketService
 from app.nh.hub import MarketHub
@@ -22,10 +23,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         scheduler = None
         if settings.alt_hedge_scheduler:
-            from alt_hedge.config import load_config
             from alt_hedge.scheduler import DailyJobScheduler
 
-            cfg = load_config()
+            cfg = dict(app.state.alt_hedge_cfg)
             if settings.gdelt_bigquery_project:
                 cfg["gdelt_bigquery_project"] = settings.gdelt_bigquery_project
             scheduler = DailyJobScheduler(cfg)
@@ -46,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.trading = PaperService(settings, app.state.registry, app.state.run_store)
     app.state.hub = MarketHub(settings)
     app.state.market = MarketService(settings)
+    app.state.alt_hedge_cfg = load_alt_hedge_config()
     app.include_router(health.router)
     app.include_router(strategies.router)
     app.include_router(runs.router)
@@ -55,4 +56,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(trading.router)
     app.include_router(market.router)
     app.include_router(stream.router)
+    app.include_router(hedge.router)
     return app
