@@ -36,7 +36,9 @@ PYTHONPATH=. uv run --with-requirements alt_hedge/requirements.txt pytest alt_he
 
 ## Git 스냅샷으로 시작
 
-`backend/`에서 `alt cli bootstrap`을 실행한다. [시세·FOMC·LM SQLite](snapshots/alt_hedge_core_2026-12-05.sqlite)와 [GKG SQLite](snapshots/gdelt_gkg_2021-12_2026-11.sqlite)에서 2026-11-30까지 필요한 원천 데이터만 가져온다. 기존 행은 유지하며 신호·작업 이력·주문 행은 복사하지 않는다.
+`backend/`에서 `alt cli bootstrap`을 실행한다. [원천 데이터 SQLite](snapshots/alt_hedge_inputs_2026-11-30.sqlite)에서 2026-11-30까지의 현물·선물·FOMC·LM_2020·GKG 시간봉을 가져온다. 기존 행은 유지한다.
+
+스냅샷에는 원천 데이터만 둔다. 신호·작업 이력·주문은 로컬 DB에서 다시 계산하거나 기록한다.
 
 1. `alt cli coverage --start 2023-01-02 --end 2026-11-30 --summary-only`로 입력 범위를 확인한다. 거래량이 0인 채움 봉은 선물 가격에서 제외한다. 해당 만기 실제 가격이 없으면 백테스트에서 현물 대용으로 처리한다.
 2. 성과 검증을 실행할 때 `alt pipeline run --start 2023-01-02 --end 2026-11-30`으로 먼저 신호를 저장한 뒤 `alt backtest run`을 실행한다. 설정에 맞는 신호가 누락되면 백테스트 명령은 중단한다.
