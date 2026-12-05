@@ -20,7 +20,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        scheduler = None
+        if settings.alt_hedge_scheduler:
+            from alt_hedge.config import load_config
+            from alt_hedge.scheduler import DailyJobScheduler
+
+            cfg = load_config()
+            if settings.gdelt_bigquery_project:
+                cfg["gdelt_bigquery_project"] = settings.gdelt_bigquery_project
+            scheduler = DailyJobScheduler(cfg)
+            scheduler.start()
         yield
+        if scheduler is not None:
+            await scheduler.stop()
         await app.state.hub.close()
 
     app = FastAPI(title="모의매매·백테스트 API", lifespan=lifespan)

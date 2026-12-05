@@ -19,7 +19,7 @@
 | `backtest` | 신호 기반 백테스트 | `python -m alt_hedge.backtest run [--start] [--end] [--price-source futures\|spot] [--out DIR]` |
 | `jobs.py` | 거래일 T 일별 작업 단계 실행 → `job_runs` | `python -m alt_hedge.cli daily` |
 | `cli.py` | 운영 명령 (bootstrap, backfill, coverage, status, daily) | `python -m alt_hedge.cli` |
-| `deploy/` | PowerShell·셸 실행 래퍼, launchd·cron 예시 | 아래 "자동 실행 설치" |
+| `scheduler.py` | 백엔드 서버 실행 중 일별 작업을 정해진 시각에 실행 | `uv run uvicorn app.main:create_app --factory` |
 
 ## 설치와 테스트
 
@@ -84,6 +84,8 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.backte
 
 `alt cli bootstrap`으로 원천 데이터를 넣는다. 스냅샷 종료 후 빠진 거래일은 `alt cli backfill --sources spot,fomc`와 `alt cli backfill --sources gdelt`에 각각 `--start`와 `--end`를 지정해 보충한다. 장전 신호는 직전 거래일 종가를 기준으로 계산한다. 선물 시세 확인은 NH 인증이 필요한 `prepare` 단계에서 실행한다.
 
+수동 실행 예시는 다음과 같다. 평소에는 아래 "서버 스케줄러"가 실행한다.
+
 ```powershell
 $env:PYTHONPATH = "."
 $env:GDELT_BIGQUERY_PROJECT = "gdelt-hedge-test"
@@ -93,6 +95,8 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 장전 작업은 백필에 사용한 SQL에 조회 범위를 바인딩한다. 쿼리당 기본 스캔 상한은 1 GiB이며, 미완료 또는 일시 오류는 15분 간격으로 최대 3회 시도한다. 장전에는 모든 시간봉의 `norm`과 마지막 시간봉의 15분 배치 4개를 확인한다. 08:00 KST 전에 받아 적재한 결과의 수집 시각, BigQuery 작업 ID, 시간봉 수를 `job_runs`에 남긴다.
 
 ## 일별 운영
+
+서버 스케줄러가 아래 시각에 같은 작업을 실행한다. 표의 명령은 수동 실행할 때 쓴다.
 
 | 시각 (KST) | 명령 | 단계 |
 |---|---|---|
@@ -124,55 +128,21 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 - 상태는 `alt cli status --date T`로 확인한다.
 - 로그는 `data/logs/jobs-YYYYMMDD.log`(거래일 기준)와 stderr에 남는다.
 
-## 자동 실행 설치
+## 서버 스케줄러
 
-설계 §5에 따라 OS 스케줄러가 명령을 실행한다.
+백엔드 서버(`backend/`에서 `uv run uvicorn app.main:create_app --factory`)를 실행하면 `scheduler.py`가 일별 작업을 실행한다. OS 스케줄러는 쓰지 않는다.
 
-Windows 작업 스케줄러에서 Google Cloud ADC를 발급한 같은 Windows 계정으로 장전 작업을 설정한다. 트리거는 월~금 07:00 KST로 지정한다. 명령은 아래 예시처럼 실제 경로와 프로젝트 ID를 지정한다. Python 환경에는 `alt_hedge/requirements.txt` 의존성이 설치되어 있어야 한다.
+| 시각 (KST, 월~금) | 실행 | 서버가 정시를 놓쳤을 때 |
+|---|---|---|
+| 07:00 | `prepare --retry-failed` → `morning` | 08:00 전에 서버가 켜지면 바로 실행 |
+| 18:00 | `prepare --retry-failed` | 당일 자정 전에 서버가 켜지면 바로 실행 |
 
-```powershell
-powershell.exe -NoProfile -File "<저장소>\backend\alt_hedge\deploy\run_job.ps1" -Phase morning -Python "<가상환경>\Scripts\python.exe" -Project "<BigQuery 프로젝트 ID>"
-```
-
-선물 일봉도 갱신할 경우 별도 `-Phase prepare` 작업을 평일 18:00 KST에 설정한다. 휴장일은 거래일 캘린더로 처리한다. Windows에서 놓친 장전 작업을 장중에 자동으로 시작하는 옵션은 끈다.
-
-| 파일 | 용도 |
-|---|---|
-| `deploy/run_job.sh` | `backend/`로 이동해 `uv run ... python -m alt_hedge.cli daily --phase <phase>` 실행 |
-| `deploy/com.team07.althedge.prepare.plist` | 평일 18:00·07:00 prepare (`--retry-failed`) |
-| `deploy/com.team07.althedge.morning.plist` | 평일 07:00 morning |
-| `deploy/crontab.example` | 같은 일정의 crontab |
-
-- launchd와 cron은 시스템 시간대로 동작하므로 시스템 시간대가 `Asia/Seoul`이어야 한다.
-- 시간대가 다르면 plist·crontab의 시각을 KST로 환산하거나 `CRON_TZ=Asia/Seoul`을 지원하는 cron을 쓴다.
-- 공휴일에는 작업이 실행되지만 `skipped`로 기록된다.
-- launchd는 잠자기 중 놓친 실행을 깨어난 뒤 한 번 실행한다.
-- 07:00의 prepare와 morning은 파일 잠금으로 차례로 실행되며, morning이 먼저 실행되면 spot을 직접 받는다.
-
-macOS launchd 설치 (`REPO`는 저장소 절대 경로):
-
-```bash
-REPO="$(git rev-parse --show-toplevel)"
-mkdir -p "$REPO/backend/alt_hedge/data/logs"
-for job in prepare morning; do
-  sed "s#__REPO_DIR__#$REPO#g" "$REPO/backend/alt_hedge/deploy/com.team07.althedge.$job.plist" \
-    > ~/Library/LaunchAgents/com.team07.althedge.$job.plist
-  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.team07.althedge.$job.plist
-done
-launchctl print gui/$(id -u)/com.team07.althedge.morning | head -20
-```
-
-macOS launchd 제거:
-
-```bash
-for job in prepare morning; do
-  launchctl bootout gui/$(id -u)/com.team07.althedge.$job
-  rm ~/Library/LaunchAgents/com.team07.althedge.$job.plist
-done
-```
-
-cron 설치는 `deploy/crontab.example`의 `__REPO_DIR__`를 바꿔 `crontab -e`에 붙여 넣는다.
-cron 제거는 `crontab -e`에서 해당 세 줄을 지운다.
+- 서버가 꺼져 있던 시각의 작업은 위 범위를 지나면 실행하지 않는다. 사후 복구는 `alt cli daily`로 한다.
+- 작업은 별도 스레드에서 실행하고 `data/jobs.lock`으로 CLI `daily`와 겹치지 않게 한다.
+- 로그는 서버 콘솔과 `data/logs/jobs-YYYYMMDD.log`에 남는다.
+- BigQuery 프로젝트 ID는 셸의 `GDELT_BIGQUERY_PROJECT` 또는 `backend/.env`의 `GDELT_BIGQUERY_PROJECT`로 지정한다.
+- `backend/.env`에 `ALT_HEDGE_SCHEDULER=false`를 넣으면 스케줄러를 끈다.
+- 서버를 시작하기 전에 `alt cli bootstrap`으로 원천 데이터를 넣어 둔다.
 
 ## 데이터 위치
 

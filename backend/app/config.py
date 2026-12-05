@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     nh_overseas_app_secret: SecretStr | None = None
     backtest_fee_rate: float = Field(default=0.000085, ge=0)
     backtest_slippage_ticks: int = Field(default=1, ge=0)
+    alt_hedge_scheduler: bool = True
+    gdelt_bigquery_project: str | None = None
 
 
 def load_settings() -> Settings:
