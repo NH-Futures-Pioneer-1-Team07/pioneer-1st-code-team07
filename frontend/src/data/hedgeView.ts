@@ -117,10 +117,6 @@ export function gdeltSummary(rows: HedgeSignalRow[]) {
 export const gdeltStatusLabel = (status: string | null | undefined) =>
   status === "ok" ? "정상" : status === "zero" ? "기사 0건" : status === "missing" ? "미수집" : status ?? "미수집";
 
-/** FOMC 반감기 감쇠 계수 0.5^(age/반감기). */
-export const cbDecay = (age: number | null, halfLife: number) =>
-  age === null || halfLife <= 0 ? null : 0.5 ** (age / halfLife);
-
 export const JOB_STEPS = ["spot", "futures", "fomc", "gdelt", "signals"] as const;
 const STEP_LABELS: Record<string, string> = {
   spot: "현물",

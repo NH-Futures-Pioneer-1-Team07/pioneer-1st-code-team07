@@ -35,6 +35,8 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
     );
   }
   const change = contractChange(latest, previous);
+  // FOMC LM(h_cb)은 헤지 계산에서 빠져 관련 플래그를 보이지 않는다.
+  const flags = latest.flags.filter((flag) => flag !== "cb_score_missing");
   const hasIntradaySignal = latest.n_intraday != null;
   const bandHold = latest.flags.includes("band_hold");
   const intradayNote = `보유량의 ${pct(params.intraday_cap_ratio, 0)} 상한 · 당일 청산`;
@@ -42,7 +44,6 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
     { key: "h", label: "장중 총 헤지비율", note: "기본 계약 + 장중 추가 계약", value: latest.h },
     { key: "h_mkt", label: "h_mkt", note: "기본 EWMA 목표비율", value: latest.h_mkt },
     { key: "h_gdelt", label: "h_gdelt", note: "전일 대비 톤 급락", value: latest.h_gdelt },
-    { key: "h_cb", label: "h_cb", note: "FOMC 참고 전용", value: latest.h_cb },
   ];
 
   return (
@@ -96,18 +97,12 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
           마지막으로 적용한 h_mkt와의 차이가 밴드 {pct(params.rebalance_band, 0)}p 미만이라 기본 이월 계약 수를 유지합니다.
         </p>
       )}
-      {latest.cb_doc_date && (
-        <p className={styles.note}>
-          참고용 h_cb는 {dotted(latest.cb_doc_date)} FOMC 성명서 기준이며 계산에 반영한 지 {latest.cb_age ?? "—"}거래일이 지났습니다 (반감기{" "}
-          {params.cb_half_life_days}거래일).
-        </p>
-      )}
 
       <div className={styles.flags} aria-label="신호 상태">
-        {latest.flags.length === 0 ? (
+        {flags.length === 0 ? (
           <span className="badge">특이사항 없음</span>
         ) : (
-          latest.flags.map((flag) => (
+          flags.map((flag) => (
             <span key={flag} className={`badge ${isWarnFlag(flag) ? styles.warn : ""}`} title={flag}>
               {flagLabel(flag)}
             </span>

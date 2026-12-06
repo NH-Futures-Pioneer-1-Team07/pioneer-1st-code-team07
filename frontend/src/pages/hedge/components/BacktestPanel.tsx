@@ -205,7 +205,7 @@ export default function BacktestPanel({
                       <th>발동일 중 상승일</th>
                       <th>발동일 상승 비중</th>
                       <th>전체 상승일 비중</th>
-                      <th>h_cb &gt; 0{showIntraday && " (참고)"}</th>
+                      {!showIntraday && <th>h_cb &gt; 0</th>}
                       <th>{showIntraday ? "뉴스 신호 > 기본 목표" : "h_alt > h_mkt"}</th>
                       {showIntraday && <th>장중 추가 체결일</th>}
                       {showIntraday && <th>장중 실제가 체결일</th>}
@@ -223,7 +223,7 @@ export default function BacktestPanel({
                         <td>{count(row.h_gdelt_pos_up_days)}</td>
                         <td>{pct(row.h_gdelt_pos_up_share)}</td>
                         <td>{pct(row.up_day_share)}</td>
-                        <td>{count(row.h_cb_pos_days)}</td>
+                        {!showIntraday && <td>{count(row.h_cb_pos_days)}</td>}
                         <td>{count(row.h_alt_gt_h_mkt_days)}</td>
                         {showIntraday && <td>{count(row.intraday_trade_days)}</td>}
                         {showIntraday && <td>{count(row.intraday_real_trade_days)}</td>}

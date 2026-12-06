@@ -3,7 +3,6 @@ import { RANGES } from "../../data/hedgeView";
 import BacktestPanel from "./components/BacktestPanel";
 import DataStatus from "./components/DataStatus";
 import DecisionSummary from "./components/DecisionSummary";
-import FomcPanel from "./components/FomcPanel";
 import GdeltPanel from "./components/GdeltPanel";
 import MarketVolPanel from "./components/MarketVolPanel";
 import TrendPanel from "./components/TrendPanel";
@@ -15,7 +14,6 @@ const TABS: { id: HedgeTab; label: string }[] = [
   { id: "trend", label: "헤지비율 추이" },
   { id: "mkt", label: "h_mkt 변동성" },
   { id: "gdelt", label: "h_gdelt 뉴스" },
-  { id: "cb", label: "FOMC 참고" },
   { id: "backtest", label: "백테스트" },
 ];
 
@@ -55,10 +53,8 @@ export default function HedgePage({ active }: { active: boolean }) {
     body = <TrendPanel rows={ctl.rows} params={params} />;
   } else if (ctl.tab === "mkt") {
     body = <MarketVolPanel rows={ctl.rows} latest={latest} params={params} />;
-  } else if (ctl.tab === "gdelt") {
-    body = <GdeltPanel rows={ctl.rows} latest={latest} params={params} />;
   } else {
-    body = <FomcPanel rows={ctl.rows} latest={latest} params={params} fomc={ctl.fomc.data} error={ctl.fomc.error} />;
+    body = <GdeltPanel rows={ctl.rows} latest={latest} params={params} />;
   }
 
   return (

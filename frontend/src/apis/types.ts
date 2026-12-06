@@ -487,26 +487,6 @@ export interface HedgeOverview {
   scheduler: { enabled: boolean; next_run: string | null; next_label: string | null };
 }
 
-export interface HedgeFomcRow {
-  doc_date: string;
-  release_utc: string | null;
-  effective_date: string | null;
-  url: string | null;
-  word_count: number | null;
-  lm_count: number | null;
-  lm_rate: number | null;
-  delta_lm: number | null;
-  h_cb_peak: number | null;
-}
-
-export interface HedgeFomc {
-  version: string;
-  cap: number;
-  half_life_days: number;
-  reference_only?: boolean;
-  rows: HedgeFomcRow[];
-}
-
 export type HedgeStrategyId = "strategy" | "no_hedge" | "h_mkt_only";
 export type HedgePeriodId = "train" | "validation" | "full";
 

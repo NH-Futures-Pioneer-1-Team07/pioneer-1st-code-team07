@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { HedgeBacktest, HedgeJobRun, HedgeSignalRow } from "../apis/types.ts";
 import {
-  cbDecay,
   compactWon,
   contractChange,
   filterRange,
@@ -93,12 +92,6 @@ test("GDELT 상태별 일수와 발동 일수를 센다", () => {
     row("2026-12-04", { gdelt: { cnt: null, nrm: null, tone: null, lvr: null, hours_present: 20, status: "missing" }, h_gdelt: null }),
   ];
   assert.deepEqual(gdeltSummary(rows), { days: 4, missing: 2, zero: 1, active: 1 });
-});
-
-test("FOMC 감쇠는 반감기마다 절반이 된다", () => {
-  assert.equal(cbDecay(0, 5), 1);
-  assert.equal(cbDecay(5, 5), 0.5);
-  assert.equal(cbDecay(null, 5), null);
 });
 
 test("작업 이력은 거래일별로 묶고 단계를 수집 순서로 정렬한다", () => {
