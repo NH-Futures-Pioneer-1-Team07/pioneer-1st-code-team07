@@ -199,7 +199,7 @@ def aggregate_interval_metrics(
 
 
 DAILY_METRIC_COLUMNS = [
-    "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt",
+    "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt", "tone_drop",
 ]
 
 
@@ -226,7 +226,8 @@ def compute_daily_gdelt_metrics(
       `p_T`는 tone 결측 기본값 0.5, `p_V`는 NaN이다.
 
     `hours_present`는 구간 안에서 `norm`이 있는 시간 수이며 `missing`에도 실제 값을 남긴다.
-    `ok`·`zero`라도 과거 유효 관측이 없으면 `p_V`, `h_gdelt`는 NaN일 수 있다.
+    `p_T`는 전 거래일 대비 톤 급락 폭(`tone_drop`)의 과거 순위다. 두 날 중 한 날의
+    톤이 없으면 `p_T = 0.5`, `h_gdelt = 0`이다. 순위 이력이 없으면 순위가 NaN일 수 있다.
     """
     sessions = get_krx_sessions(start_date, end_date)
     if not sessions:

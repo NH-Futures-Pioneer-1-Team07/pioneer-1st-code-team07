@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -109,9 +110,12 @@ def _flags(df: pd.DataFrame, d: str) -> list[str]:
     return [f for f in (_row(df, d)["flags"] or "").split(",") if f]
 
 
-def test_lm_version_required(conn, fake_gdelt) -> None:
-    with pytest.raises(ValueError, match="lm_version"):
-        pipeline.compute_signals(conn, "2024-02-01", "2024-02-01", {**CFG, "lm_version": None})
+def test_reference_lm_version_is_optional(conn, fake_gdelt) -> None:
+    fake_gdelt.h = {"2024-02-01": 0.60}
+    row = _row(pipeline.compute_signals(conn, "2024-02-01", "2024-02-01", {**CFG, "lm_version": None}), "2024-02-01")
+    assert row["h_cb"] == 0
+    assert row["h_alt"] == row["h_gdelt"] == 0.60
+    assert row["N_base"] == 0 and row["N_intraday"] == 20
 
 
 def test_h_mkt_no_lookahead_and_live_without_today_row(conn, fake_gdelt) -> None:
@@ -145,6 +149,7 @@ def test_spot_missing_skips_signal(conn, fake_gdelt) -> None:
     assert "spot_missing" in _flags(df, "2024-02-06")
     assert r["h"] is None or math.isnan(r["h"])
     assert pd.isna(r["N_target"])
+    assert pd.isna(r["N_base"]) and r["N_intraday"] == 0
     assert "spot_missing" not in _flags(df, "2024-02-07")
     assert not pd.isna(_row(df, "2024-02-07")["N_target"])
 
@@ -165,9 +170,10 @@ def test_fomc_release_timing_age_and_holiday(conn, fake_gdelt) -> None:
         assert r["cb_age"] == age
         assert r["h_cb"] == pytest.approx(compute_h_cb(0.01, age, cap=0.02, half_life_days=5))
     assert _row(df, "2024-02-08")["h_cb"] == pytest.approx(0.25)  # 0.5 × 반감 1회
-    # h_mkt = 0 구간이므로 h = h_cb, N = round(0.5 × 100)
-    assert _row(df, "2024-02-01")["h"] == pytest.approx(0.5)
-    assert _row(df, "2024-02-01")["N_target"] == 50
+    # FOMC 참고 점수만 높아도 헤지하지 않는다.
+    row = _row(df, "2024-02-01")
+    assert row["h_alt"] == row["h"] == 0
+    assert row["N_base"] == row["N_target"] == row["N_intraday"] == 0
 
 
 def test_fomc_release_after_0800_reflected_next_session(conn, fake_gdelt) -> None:
@@ -203,7 +209,7 @@ def test_gdelt_status_flags(conn, fake_gdelt) -> None:
     assert _row(df, "2024-02-05")["h_gdelt"] == 0.0
     assert "gdelt_zero" in _flags(df, "2024-02-06")
     assert _row(df, "2024-02-06")["h_gdelt"] == pytest.approx(0.4)
-    assert _flags(df, "2024-02-07") == ["gdelt_gkg"]
+    assert _flags(df, "2024-02-07") == ["gdelt_gkg", "band_hold"]
 
 
 def test_gdelt_without_status_column_is_ok(conn, fake_gdelt) -> None:
@@ -211,25 +217,61 @@ def test_gdelt_without_status_column_is_ok(conn, fake_gdelt) -> None:
     fake_gdelt.h = {"2024-02-05": 0.3}
     df = pipeline.compute_signals(conn, "2024-02-05", "2024-02-05", CFG)
     assert _flags(df, "2024-02-05") == ["gdelt_gkg"]
-    assert _row(df, "2024-02-05")["h"] == pytest.approx(0.3)
+    assert _row(df, "2024-02-05")["h"] == pytest.approx(0.2)
 
 
-def test_band_hold_and_live_state_from_db(conn, fake_gdelt) -> None:
-    fake_gdelt.h = {
-        "2024-02-01": 0.30, "2024-02-02": 0.35, "2024-02-05": 0.39,
-        "2024-02-06": 0.41, "2024-02-07": 0.33, "2024-02-08": 0.30,
-    }
+def test_band_hold_and_live_state_from_db(conn, fake_gdelt, monkeypatch) -> None:
+    sessions = [d.isoformat() for d in get_krx_sessions("2024-01-31", "2024-02-08")]
+    market = pd.DataFrame(
+        {"sigma_prev": 0.3, "sigma_target": 0.2, "h_mkt": [0.30, 0.35, 0.39, 0.41, 0.33, 0.30]},
+        index=sessions[:-1],
+    )
+    monkeypatch.setattr(pipeline, "_sigma_after_close", lambda closes, cfg: market)
+    fake_gdelt.h = dict(zip(sessions[1:], [0.50, 0.35, 0.40, 0.90, 0.33, 0.31]))
     df = pipeline.compute_signals(conn, "2024-02-01", "2024-02-08", CFG)
-    assert list(df["N_target"]) == [30, 30, 30, 41, 41, 30]
+    assert list(df["N_base"]) == list(df["N_target"]) == [30, 30, 30, 41, 41, 30]
+    assert list(df["N_intraday"]) == [20, 0, 1, 20, 0, 1]
     assert ["band_hold" in _flags(df, d) for d in df["date"]] == [False, True, True, False, True, False]
-    assert all(df["h_mkt"] == 0.0)
 
     # 라이브: 2/7까지 저장 후 2/8 단일 실행은 DB의 마지막 적용 상태(2/6, h=0.41)를 쓴다.
     pipeline.run(conn, "2024-02-01", "2024-02-07", CFG)
     live = pipeline.run(conn, "2024-02-08", "2024-02-08", CFG)
     assert live["N_target"].iloc[0] == 30
     stored = pipeline.load_signals(conn, "2024-02-01", "2024-02-08")
-    assert list(stored["N_target"]) == [30, 30, 30, 41, 41, 30]
+    assert list(stored["N_base"]) == list(df["N_base"])
+    assert list(stored["N_intraday"]) == list(df["N_intraday"])
+
+
+def test_intraday_cap_respects_held_base_and_fractional_full_contracts(conn, fake_gdelt, monkeypatch) -> None:
+    market = pd.DataFrame(
+        {"sigma_prev": 0.3, "sigma_target": 0.2, "h_mkt": [0.97, 0.89, 0.85, 1.0]},
+        index=["2024-01-31", "2024-02-01", "2024-02-02", "2024-02-05"],
+    )
+    monkeypatch.setattr(pipeline, "_sigma_after_close", lambda closes, cfg: market)
+    fake_gdelt.h = {"2024-02-02": 1.0, "2024-02-05": 1.0}
+    df = pipeline.run(conn, "2024-02-01", "2024-02-06", {**CFG, "shares_held": 1009})
+    assert list(df["N_base"]) == [98, 98, 86, 100]
+    assert list(df["N_intraday"]) == [0, 2, 14, 0]
+
+
+def test_market_warmup_disables_intraday(conn, fake_gdelt) -> None:
+    fake_gdelt.h = {"2024-02-01": 1.0}
+    row = _row(pipeline.compute_signals(conn, "2024-02-01", "2024-02-01", {**CFG, "train_start": "2026-01-01"}), "2024-02-01")
+    assert "mkt_warmup" in row["flags"]
+    assert row["N_base"] == row["N_intraday"] == 0
+
+
+def test_init_db_migrates_legacy_signals_without_relabeling(tmp_path) -> None:
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as legacy:
+        legacy.execute("CREATE TABLE signals_daily (date TEXT PRIMARY KEY, N_target INTEGER)")
+        legacy.execute("INSERT INTO signals_daily VALUES ('2024-02-01', 70)")
+    legacy.close()
+    for _ in range(2):
+        with init_db(path) as migrated:
+            row = migrated.execute("SELECT N_target, N_base, N_intraday FROM signals_daily").fetchone()
+            assert tuple(row) == (70, None, None)
+        migrated.close()
 
 
 def test_idempotent_rerun(conn, fake_gdelt) -> None:

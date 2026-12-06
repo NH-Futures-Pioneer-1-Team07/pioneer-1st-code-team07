@@ -22,7 +22,7 @@ MIN_DATE = "1900-01-01"
 MAX_DATE = "9999-12-31"
 TIE_EPS = 1e-12
 SLOT_LABELS = {time(7, 0): "장전", time(18, 0): "장후"}
-GDELT_FIELDS = ("cnt", "nrm", "tone", "lvr", "hours_present", "status")
+GDELT_FIELDS = ("cnt", "nrm", "tone", "tone_drop", "lvr", "hours_present", "status")
 
 
 def clean(value: Any) -> Any:
@@ -57,7 +57,7 @@ def _int(x: Any) -> int | None:
 
 
 def binding(h_mkt: float | None, h_alt: float | None, h: float | None) -> str | None:
-    """h를 결정한 쪽."""
+    """밴드·상한 적용 전 시장과 뉴스 원신호의 상대 크기."""
     if h is None:
         return None
     if h_mkt is None:
@@ -78,9 +78,10 @@ def _spot_closes(conn: sqlite3.Connection, start: str, end: str) -> dict[str, fl
 
 
 def _gdelt_by_date(conn: sqlite3.Connection, start: str, end: str, cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    # 조회 첫날도 직전 거래일과의 톤 차이를 표시한다.
     df = gdelt_mod.compute_daily_gdelt_metrics(
         conn,
-        start,
+        date.fromisoformat(start) - timedelta(days=20),
         end,
         end_offset_hours=int(cfg.get("gdelt_end_offset_hours", 1)),
         pct_window=int(cfg.get("pct_window", 252)),
@@ -121,8 +122,11 @@ def signal_rows(
         row["h_alt"] = _num(rec["h_alt"])
         row["h"] = _num(rec["h"])
         row["N_target"] = _int(rec["N_target"])
+        row["n_base"] = _int(rec["N_base"])
+        row["n_intraday"] = _int(rec["N_intraday"])
         row["flags"] = pipeline._split_flags(clean(rec["flags"]))
-        row["binding"] = binding(row["h_mkt"], row["h_alt"], row["h"])
+        has_comparable_signals = row["n_intraday"] is None or row["h_mkt"] is not None
+        row["binding"] = binding(row["h_mkt"], row["h_alt"], row["h"]) if has_comparable_signals else None
         row["gdelt"] = gd.get(d)
         rows.append(row)
     return rows
@@ -138,6 +142,7 @@ def _params(cfg: dict[str, Any]) -> dict[str, Any]:
         "shares_held": int(cfg.get("shares_held", 1000)),
         "contract_multiplier": int(cfg.get("contract_multiplier", 10)),
         "rebalance_band": float(cfg.get("rebalance_band", 0.10)),
+        "intraday_cap_ratio": float(cfg.get("intraday_cap_ratio", 0.20)),
         "ewma_lambda": float(cfg.get("ewma_lambda", 0.94)),
         "train_start": str(cfg.get("train_start", "2023-01-01")),
         "train_end": str(cfg.get("train_end", "2024-12-31")),
@@ -232,7 +237,7 @@ def fomc(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
                 "h_cb_peak": signals.compute_h_cb(delta or 0.0, 0, cap=cap, half_life_days=half_life),
             }
         )
-    return {"version": version, "cap": cap, "half_life_days": half_life, "rows": out}
+    return {"version": version, "cap": cap, "half_life_days": half_life, "reference_only": True, "rows": out}
 
 
 # ---------------------------------------------------------------------------
@@ -265,11 +270,15 @@ def backtest_result(conn: sqlite3.Connection, cfg: dict[str, Any], price_source:
     res = backtest.run_backtest(conn, cfg, price_source=price_source)
     daily = res["daily"]
     by_date: dict[str, dict[str, Any]] = {}
-    for rec in daily[["date", "strategy", "equity", "n", "cost", "roll", "proxy"]].to_dict("records"):
+    columns = ["date", "strategy", "equity", "n", "n_base", "n_intraday", "cost", "roll", "proxy"]
+    for rec in daily[columns].to_dict("records"):
         d, s = str(rec["date"]), rec["strategy"]
-        row = by_date.setdefault(d, {"date": d, "equity": {}, "n": {}, "cost": {}, "roll": False, "proxy": False})
+        row = by_date.setdefault(
+            d, {"date": d, "equity": {}, "n": {}, "n_base": {}, "n_intraday": {}, "cost": {}, "roll": False, "proxy": False}
+        )
         row["equity"][s] = clean(rec["equity"])
-        row["n"][s] = _int(rec["n"])
+        for key in ("n", "n_base", "n_intraday"):
+            row[key][s] = _int(rec[key])
         if s != "no_hedge":
             row["cost"][s] = clean(rec["cost"])
         if s == "strategy":

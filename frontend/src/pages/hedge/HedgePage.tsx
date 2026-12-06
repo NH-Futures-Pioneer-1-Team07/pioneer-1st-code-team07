@@ -15,7 +15,7 @@ const TABS: { id: HedgeTab; label: string }[] = [
   { id: "trend", label: "헤지비율 추이" },
   { id: "mkt", label: "h_mkt 변동성" },
   { id: "gdelt", label: "h_gdelt 뉴스" },
-  { id: "cb", label: "h_cb FOMC" },
+  { id: "cb", label: "FOMC 참고" },
   { id: "backtest", label: "백테스트" },
 ];
 
@@ -64,8 +64,8 @@ export default function HedgePage({ active }: { active: boolean }) {
   return (
     <div className={styles.page}>
       <div className={styles.pageHeading}>
-        <h1>동적 헤지</h1>
-        <p className="muted">삼성전자 현물 보유 + 주식선물 매도 · h = max(h_mkt, h_alt), h_alt = h_gdelt + (1 − h_gdelt) × h_cb</p>
+        <h1>삼성전자 동적 헤지</h1>
+        <p className="muted">전략 h · 가격 변동성 기반 기본 헤지 · 톤 급락 시 장중 추가 헤지와 당일 청산</p>
       </div>
       <DecisionSummary overview={overview} error={ctl.overview.error} />
       <DataStatus overview={overview} jobs={ctl.jobs.data} jobsError={ctl.jobs.error} />

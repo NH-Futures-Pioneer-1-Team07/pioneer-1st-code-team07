@@ -422,6 +422,7 @@ export interface HedgeGdelt {
   cnt: number | null;
   nrm: number | null;
   tone: number | null;
+  tone_drop?: number | null;
   lvr: number | null;
   hours_present: number | null;
   status: "ok" | "zero" | "missing" | string;
@@ -444,6 +445,8 @@ export interface HedgeSignalRow {
   h_alt: number | null;
   h: number | null;
   N_target: number | null;
+  n_base?: number | null;
+  n_intraday?: number | null;
   flags: string[];
   binding: "h_mkt" | "h_alt" | "tie" | null;
   gdelt: HedgeGdelt | null;
@@ -453,6 +456,7 @@ export interface HedgeParams {
   shares_held: number;
   contract_multiplier: number;
   rebalance_band: number;
+  intraday_cap_ratio?: number;
   ewma_lambda: number;
   train_start: string;
   train_end: string;
@@ -499,6 +503,7 @@ export interface HedgeFomc {
   version: string;
   cap: number;
   half_life_days: number;
+  reference_only?: boolean;
   rows: HedgeFomcRow[];
 }
 
@@ -527,6 +532,10 @@ export interface HedgeBacktestMetric {
   total_pnl: number | null;
   proxy_days: number | null;
   signal_hold_days: number | null;
+  intraday_trade_days?: number | null;
+  intraday_real_trade_days?: number | null;
+  intraday_cost?: number | null;
+  intraday_pnl?: number | null;
 }
 
 export interface HedgeSignalStats {
@@ -541,12 +550,16 @@ export interface HedgeSignalStats {
   up_day_share: number | null;
   h_cb_pos_days: number | null;
   h_alt_gt_h_mkt_days: number | null;
+  intraday_trade_days?: number | null;
+  intraday_real_trade_days?: number | null;
 }
 
 export interface HedgeBacktestDay {
   date: string;
   equity: Partial<Record<HedgeStrategyId, number | null>>;
   n: Partial<Record<HedgeStrategyId, number | null>>;
+  n_base?: Partial<Record<HedgeStrategyId, number | null>>;
+  n_intraday?: Partial<Record<HedgeStrategyId, number | null>>;
   cost: Partial<Record<HedgeStrategyId, number | null>>;
   roll: boolean;
   proxy: boolean;

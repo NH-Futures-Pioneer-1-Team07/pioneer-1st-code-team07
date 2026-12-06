@@ -9,8 +9,6 @@ import pandas as pd
 import pytest
 
 from alt_hedge.signals import (
-    combine_final_h,
-    combine_h_alt,
     compute_h_cb,
     compute_h_gdelt,
     compute_h_mkt,
@@ -85,33 +83,41 @@ def test_compute_h_mkt_clips_target_ratio(market_close) -> None:
     assert actual["h_mkt"].dropna().between(0.0, 1.0).all()
 
 
-@pytest.mark.parametrize("current_tone,expected_p_t", [(10.0, 0.0), (-15.5, 0.75)])
-def test_compute_h_gdelt_blocks_positive_news_volume_surge(current_tone, expected_p_t) -> None:
-    df = pd.DataFrame({"tone": [-float(i) for i in range(1, 21)] + [current_tone], "lvr": list(range(20)) + [100.0]})
+@pytest.mark.parametrize("current_drop,expected_p_t", [(-10.0, 0.0), (15.5, 0.75)])
+def test_compute_h_gdelt_blocks_tone_drop_at_or_below_q3(current_drop, expected_p_t) -> None:
+    tone = [0.0, *(-np.arange(1, 21).cumsum())]
+    df = pd.DataFrame({"tone": [*tone, tone[-1] - current_drop], "lvr": [math.nan, *range(20), 100.0]})
     actual = compute_h_gdelt(df)
     assert actual.iloc[-1]["p_T"] == expected_p_t
     assert actual.iloc[-1]["p_V"] == 1.0
     assert actual.iloc[-1]["h_gdelt"] == 0.0
 
 
-def test_compute_h_gdelt_initial_bad_news_hedges_36_percent() -> None:
+def test_compute_h_gdelt_uses_drop_percentile_and_volume() -> None:
     # 악재 순위 19/20, 거래량 순위 9/20. 당일은 순위 모집단에서 제외한다.
-    df = pd.DataFrame({"tone": [-float(i) for i in range(1, 21)] + [-19.5], "lvr": list(range(20)) + [8.5]})
+    tone = [0.0, *(-np.arange(1, 21).cumsum())]
+    df = pd.DataFrame({"tone": [*tone, tone[-1] - 19.5], "lvr": [math.nan, *range(20), 8.5]})
     original = df.copy(deep=True)
     actual = compute_h_gdelt(df)
     assert actual.iloc[-1]["p_T"] == pytest.approx(0.95)
     assert actual.iloc[-1]["p_V"] == pytest.approx(0.45)
     assert actual.iloc[-1]["h_gdelt"] == pytest.approx(0.36)
+    assert actual.iloc[-1]["tone_drop"] == pytest.approx(19.5)
+    pd.testing.assert_series_equal(actual["h_gdelt"], compute_h_gdelt(df.assign(tone=df["tone"] + 100))["h_gdelt"])
     pd.testing.assert_frame_equal(df, original)
 
 
 def test_compute_h_gdelt_missing_tone_is_neutral() -> None:
-    df = pd.DataFrame({"tone": [-1.0, -2.0, math.nan], "lvr": [1.0, 2.0, 3.0]})
+    df = pd.DataFrame({"tone": [-1.0, -2.0, math.nan, -10.0], "lvr": [1.0, 2.0, 3.0, 4.0]})
     actual = compute_h_gdelt(df)
     assert actual.loc[2, "p_T"] == 0.5
     assert actual.loc[2, "p_V"] == 1.0
     assert actual.loc[2, "h_gdelt"] == 0.0
-    assert actual.loc[0, ["p_T", "p_V", "h_gdelt"]].isna().all()
+    assert actual.loc[3, "p_T"] == 0.5
+    assert actual.loc[3, "h_gdelt"] == 0.0
+    assert actual.loc[0, "p_T"] == 0.5
+    assert math.isnan(actual.loc[0, "p_V"])
+    assert actual.loc[0, "h_gdelt"] == 0.0
 
 
 def test_score_lm_document_deduplicates_vocab_and_counts_occurrences() -> None:
@@ -137,22 +143,3 @@ def test_compute_h_cb_linear_cap(delta, expected) -> None:
 def test_compute_h_cb_five_trading_day_half_life(age, expected) -> None:
     assert compute_h_cb(0.02, age_days=age) == pytest.approx(expected)
     assert compute_h_cb(0.01, age_days=age) == pytest.approx(expected * 0.5)
-
-
-@pytest.mark.parametrize("h_gdelt,h_cb,expected", [(0.36, 0.0, 0.36), (0.0, 0.5, 0.5), (0.0, 0.0, 0.0)])
-def test_combine_h_alt_does_not_dilute_single_alert(h_gdelt, h_cb, expected) -> None:
-    assert combine_h_alt(h_gdelt, h_cb) == pytest.approx(expected)
-
-
-def test_combine_h_alt_adds_hedge_on_remaining_exposure() -> None:
-    actual = combine_h_alt(0.36, 0.5)
-    assert actual == pytest.approx(0.68)
-    assert 1.0 - actual == pytest.approx((1.0 - 0.36) * (1.0 - 0.5))
-    assert actual > max(0.36, 0.5)
-    assert combine_h_alt(0.5, 0.36) == pytest.approx(actual)
-    assert combine_h_alt(1.0, 0.5) == combine_h_alt(0.36, 1.0) == 1.0
-
-
-@pytest.mark.parametrize("h_mkt,h_alt,expected", [(0.7, 0.36, 0.7), (0.2, 0.68, 0.68), (0.5, 0.5, 0.5), (0.0, 0.0, 0.0)])
-def test_combine_final_h_uses_max(h_mkt, h_alt, expected) -> None:
-    assert combine_final_h(h_mkt, h_alt) == expected

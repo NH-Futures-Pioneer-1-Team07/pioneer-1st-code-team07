@@ -22,7 +22,7 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
         <header>
           <div>
             <h3>h_mkt 계산</h3>
-            <p>직전 거래일(T-1)까지의 종가로 RiskMetrics EWMA 변동성을 구해 목표변동성과 비교합니다.</p>
+            <p>직전 거래일까지의 종가로 RiskMetrics EWMA 변동성을 구합니다. 기본 이월 계약에는 {pct(params.rebalance_band, 0)}p 밴드를 적용합니다.</p>
           </div>
         </header>
         <div className={styles.formula}>

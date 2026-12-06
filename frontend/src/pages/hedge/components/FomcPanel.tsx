@@ -31,7 +31,8 @@ export default function FomcPanel({
       <section className={styles.block}>
         <header>
           <div>
-            <h3>h_cb 계산</h3>
+            <h3>FOMC 참고 지표 h_cb</h3>
+            <p>성명서의 불안도 변화를 참고용으로 표시합니다. 전략 h의 장중 추가 헤지는 GDELT만 사용합니다.</p>
             <p>
               FOMC 성명서 영문 본문(표결 문단 제외)에서 LM 사전({fomc?.version ?? params.lm_version}) Negative∪Uncertainty 단어 비율의
               증가분을 씁니다. 발표 후 처음 오는 KRX 거래일 08:00 KST에 age 0으로 반영합니다.

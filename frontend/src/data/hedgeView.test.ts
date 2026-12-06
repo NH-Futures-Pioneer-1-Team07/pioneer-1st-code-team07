@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { HedgeBacktest, HedgeJobRun, HedgeSignalRow } from "../apis/types.ts";
 import {
-  bindingLabel,
   cbDecay,
   compactWon,
   contractChange,
   filterRange,
   fixed,
   flagLabel,
-  formulaLines,
   gdeltSummary,
   groupJobs,
   kstDateTime,
@@ -17,7 +15,6 @@ import {
   pct,
   periodBands,
   rangeStart,
-  rawContracts,
 } from "./hedgeView.ts";
 
 const row = (date: string, extra: Partial<HedgeSignalRow> = {}): HedgeSignalRow => ({
@@ -33,9 +30,11 @@ const row = (date: string, extra: Partial<HedgeSignalRow> = {}): HedgeSignalRow 
   h_cb: 0.5,
   cb_doc_date: "2026-10-28",
   cb_age: 5,
-  h_alt: 0.68,
-  h: 0.68,
-  N_target: 68,
+  h_alt: 0.36,
+  h: 0.36,
+  N_target: 33,
+  n_base: 33,
+  n_intraday: 3,
   flags: [],
   binding: "h_alt",
   gdelt: { cnt: 10, nrm: 1000, tone: -1, lvr: -4.5, hours_present: 24, status: "ok" },
@@ -44,10 +43,8 @@ const row = (date: string, extra: Partial<HedgeSignalRow> = {}): HedgeSignalRow 
 
 test("플래그는 한글 이름으로, 모르는 코드는 그대로 보인다", () => {
   assert.equal(flagLabel("gdelt_missing"), "GDELT 미수집(h_gdelt=0)");
-  assert.equal(flagLabel("band_hold"), "밴드 유지");
+  assert.equal(flagLabel("band_hold"), "기본 헤지 밴드 유지");
   assert.equal(flagLabel("new_flag"), "new_flag");
-  assert.equal(bindingLabel("h_mkt"), "h_mkt (가격 변동성)");
-  assert.equal(bindingLabel(null), "—");
 });
 
 test("비율·시각 서식은 결측을 —로 보이고 UTC 시각을 KST로 바꾼다", () => {
@@ -61,15 +58,11 @@ test("비율·시각 서식은 결측을 —로 보이고 UTC 시각을 KST로 �
   assert.equal(kstDateTime(null), "—");
 });
 
-test("계약 수 변화와 결합 수식에 실제 값을 넣는다", () => {
-  assert.equal(contractChange(row("2026-12-04"), row("2026-12-03", { N_target: 60 })), 8);
-  assert.equal(contractChange(row("2026-12-04", { N_target: null }), row("2026-12-03")), null);
+test("기본 이월 계약 수를 비교하며 장중 추가분과 이전 방식의 수량을 제외한다", () => {
+  assert.equal(contractChange(row("2026-12-04"), row("2026-12-03", { n_base: 25, n_intraday: 15 })), 8);
+  assert.equal(contractChange(row("2026-12-04", { n_base: null }), row("2026-12-03")), null);
+  assert.equal(contractChange(row("2026-12-04"), row("2026-12-03", { n_base: null, n_intraday: null, N_target: 60 })), null);
   assert.equal(contractChange(row("2026-12-04"), null), null);
-  const lines = formulaLines(row("2026-12-04"));
-  assert.equal(lines.alt, "h_alt = h_gdelt + (1 − h_gdelt) × h_cb = 0.360 + 0.640 × 0.500 = 0.680");
-  assert.equal(lines.final, "h = max(h_mkt, h_alt) = max(0.325, 0.680) = 0.680");
-  assert.equal(rawContracts(0.684, { shares_held: 1000, contract_multiplier: 10 }), 68);
-  assert.equal(rawContracts(null, { shares_held: 1000, contract_multiplier: 10 }), null);
 });
 
 test("기간 선택은 마지막 날짜에서 거슬러 시작일을 잡는다", () => {

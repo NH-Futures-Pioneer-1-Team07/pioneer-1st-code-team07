@@ -1,8 +1,15 @@
-# alt_hedge (7~8주차 삼성전자 대체지표 결합 동적 헤지)
+# alt_hedge (삼성전자 동적 헤지)
 
 기존 `backend/strategies/` 분봉 전략 프레임워크와 독립된 일별 동적 헤지 패키지다.
 설계 기준 문서는 [docs/strategies/week07_samsung_dynamic_hedge.md](../../docs/strategies/week07_samsung_dynamic_hedge.md)다.
-주문 실행은 범위에서 제외한다 (NH 주문 API를 호출하지 않는다).
+장전 작업은 기본 이월 계약과 당일 추가 계약을 계산·저장한다. 시가 진입과 종가 청산은 백테스트 체결 모형이며 NH 주문 API에는 연결되어 있지 않다.
+
+## 전략 h (기본 + 장중 추가)
+
+- `N_base`는 2023~2024년 고정 목표변동성, 전일 EWMA(0.94), 시장 헤지비율의 0.10 밴드로 계산한다. 기본 계약만 다음 거래일로 이월한다.
+- `h_gdelt`는 전 거래일 대비 톤 급락 `-Δtone`의 직전 252거래일 백분위에 Q3(0.75) 게이트를 적용하고, 기사량 비중 백분위 `p_V`를 곱한다. `h_alt = h_gdelt`이고 FOMC LM의 `h_cb`는 참고 지표다.
+- `N_intraday`는 밴드 적용 전 시장 계약 수와 시장·뉴스 중 큰 신호의 계약 수 차이에서 구한다. 총 보유량의 20%와 남은 미헤지 수량이 상한이며 1계약부터 집행한다. 시가 매도와 종가 청산 양쪽에 편도 비용을 계산한다.
+- 기존 DB에 `N_base`, `N_intraday` 열을 자동 추가한다. 공식 백테스트 전에는 해당 기간의 현행 신호를 저장한다. 현행 `N_target`은 호환용 `N_base` 별칭이다.
 
 ## 패키지 구성
 
@@ -14,7 +21,7 @@
 | `collect/fomc.py` | FOMC 성명서 수집·LM 채점 → `fomc_docs`, `fomc_lm_scores` | `python -m alt_hedge.collect.fomc` |
 | `collect/lm_dict.py` | LM Master Dictionary 버전별 적재 → `lm_versions`, `lm_words` | `python -m alt_hedge.collect.lm_dict` |
 | `collect/gdelt.py` | GDELT GKG 수집·일 지표 → `gdelt_gkg_hourly` | `python -m alt_hedge.collect.gdelt` |
-| `signals.py` | h_mkt, h_gdelt, h_cb, h_alt, h 계산식 | - |
+| `signals.py` | h_mkt, 톤 급락 기반 h_gdelt, 참고용 h_cb 계산식 | - |
 | `pipeline.py` | 거래일별 신호 계산 → `signals_daily` | `python -m alt_hedge.pipeline run --start --end` |
 | `backtest` | 신호 기반 백테스트 | `python -m alt_hedge.backtest run [--start] [--end] [--price-source futures\|spot] [--out DIR]` |
 | `jobs.py` | 거래일 T 일별 작업 단계 실행 → `job_runs` | `python -m alt_hedge.cli daily` |
@@ -29,7 +36,7 @@
 
 ```bash
 cd backend
-PYTHONPATH=. uv run --with-requirements alt_hedge/requirements.txt pytest alt_hedge/tests -q
+PYTHONPATH=. uv run --with-requirements alt_hedge/requirements.txt pytest alt_hedge/tests tests -q
 ```
 
 - 단위 테스트는 외부 API를 호출하지 않는다.
@@ -110,7 +117,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 |---|---|---|
 | spot | 직전 거래일까지 현물 일봉 수집, T-1 종가 확인 | signals에 `spot_missing`, 신호 없음 |
 | futures | 직전 거래일 월물·연결선물 일봉 수집 | 신호에 영향 없음 |
-| fomc | 새 성명서 수집·`lm_version` 채점 | 이전 성명서로 h_cb 계산 |
+| fomc | 새 성명서 수집·`lm_version` 채점 | 이전 성명서로 참고용 h_cb 계산 |
 | gdelt | `[E(T-1), E(T))`의 GKG를 조회하고 마지막 시간봉의 배치 4개를 확인, 08:00 KST 마감. 이어서 최근 `gdelt_catchup_days`(30)일의 빈 구간을 백필 | signals에 `gdelt_missing`, h_gdelt = 0 (백필 실패는 단계 결과에 영향 없음) |
 | signals | `pipeline.run(T, T)` | - |
 
@@ -171,9 +178,9 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 |---|---|
 | `GET /api/hedge/overview` | `as_of`, 주요 설정(`params`), `signals_daily` 마지막 행(`latest`)과 직전 행(`previous`), `latest.date`에 보유할 월물(`contract`: `expiry`, `label`), 원천별 최신일(`freshness`: `spot`, `futures`, `fomc`, `gdelt`(UTC 시각), `signals`), 스케줄러(`scheduler`: `enabled`, `next_run`, `next_label`) |
 | `GET /api/hedge/signals?start=&end=` | 거래일별 신호 `rows`(날짜 오름차순). `start`·`end`는 선택(YYYY-MM-DD, 형식이 틀리면 `400`) |
-| `GET /api/hedge/fomc` | `version`, `cap`, `half_life_days`와 성명서별 `rows`(날짜 내림차순): `doc_date`, `release_utc`, `effective_date`(반영 시작일), `url`, `word_count`, `lm_count`, `lm_rate`, `delta_lm`, `h_cb_peak`(반영 첫날 h_cb) |
+| `GET /api/hedge/fomc` | `reference_only: true`, `version`, `cap`, `half_life_days`와 성명서별 `rows`(날짜 내림차순). 기존 LM 점수와 `h_cb_peak`를 참고용으로 제공 |
 | `GET /api/hedge/jobs?limit=` | `job_runs` 기록 `rows`. 거래일 내림차순, 같은 날은 spot·futures·fomc·gdelt·signals 순. `limit` 1~1000(기본 60) |
-| `GET /api/hedge/backtest?price_source=` | `price_source`는 `futures`(기본) 또는 `spot`. `params`, `periods`, `strategies`(`id`, `label`), `metrics`(기간×전략), `signal_stats`(기간별), `daily`(날짜별 `equity`·`n`·`cost`(무헤지 제외) 전략별 값과 `roll`·`proxy`). 신호나 현물 종가가 없으면 `400` |
+| `GET /api/hedge/backtest?price_source=` | `futures`(기본) 또는 `spot`. 전략 h의 ID는 `strategy`다. `params.strategy_version`은 신호 구성에 따라 `current`(현행), `legacy`(이전), `mixed`(혼합)을 반환한다. `daily`의 `n_base`·`n_intraday`는 기본·추가 계약이고 `n`은 종가 후 계약이다. `metrics`와 `signal_stats`에 장중 추가 체결일을 제공한다 |
 
 신호 행(`latest`, `previous`, `rows`)은 `signals_daily` 열에 다음을 더한다.
 
@@ -182,8 +189,9 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | `spot_close` | 그 거래일 현물 종가 (아직 없으면 `null`) |
 | `spot_close_prev` | 직전 KRX 거래일 현물 종가 (h_mkt 계산 기준) |
 | `flags` | 쉼표 구분 문자열을 배열로 나눈 값 |
-| `binding` | h를 결정한 쪽: `h_mkt`, `h_alt`, `tie`(차이 1e-12 미만). h_mkt가 없으면 `h_alt`, h가 없으면 `null` |
-| `gdelt` | `compute_daily_gdelt_metrics`의 그날 구간 원본 지표 `cnt`, `nrm`, `tone`, `lvr`, `hours_present`, `status`(`ok`·`zero`·`missing`) |
+| `n_base`, `n_intraday` | 다음 날 이월할 계약 수와 당일 장중 추가 계약 수. 이전 버전의 저장 행은 두 값이 `null`이다 |
+| `binding` | 밴드·상한 적용 전 원신호 비교 결과(`h_mkt`, `h_alt`, `tie`) |
+| `gdelt` | 원본 집계 `cnt`, `nrm`, `tone`, `lvr`, `hours_present`, `status` 및 전 거래일 대비 톤 급락 `tone_drop` |
 
 - 백테스트 기간은 `config.yaml`의 `backtest_start`~`backtest_end`이고 `periods`도 설정값 그대로다.
 - `daily`의 `roll`·`proxy`는 전략(`strategy`) 행 기준이다.
@@ -217,10 +225,10 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 
 | flag | 의미 | 처리 |
 |---|---|---|
-| `spot_missing` | 직전 거래일 종가 없음 | h, N_target NULL, 리밸런싱 없음 |
-| `mkt_warmup` | EWMA·목표변동성 미확정 | h_mkt 없이 h = h_alt |
+| `spot_missing` | 직전 거래일 종가 없음 | 기본 리밸런싱 보류, 장중 추가 0 |
+| `mkt_warmup` | EWMA·목표변동성 미확정 | 기본 계약 유지, 장중 추가 0 |
 | `gdelt_missing` | GDELT 구간 미수집 | h_gdelt = 0 |
 | `gdelt_zero` | 구간 기사 0건 | 계산은 그대로 진행 |
 | `gdelt_na` | 상태 정상이나 h_gdelt NaN (백분위 이력 부족 등) | h_gdelt = 0 |
 | `cb_score_missing` | 반영 대상 성명서에 `lm_version` 점수 없음 | h_cb = 0 |
-| `band_hold` | 직전 적용 h와 차이가 `rebalance_band` 미만 | 직전 N_target 유지 |
+| `band_hold` | 마지막 적용 `h_mkt`와 차이가 `rebalance_band` 미만 | 기본 계약 유지. 당일 추가 수량은 별도로 계산 |

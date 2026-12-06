@@ -8,7 +8,7 @@ import styles from "./HedgeSection.module.css";
 const TABLE_ROWS = 60;
 
 const pctSeries: TimeSeries<HedgeSignalRow>[] = [
-  { key: "p_T", name: "p_T (톤 악화 백분위)", color: "#ff6675", value: (row) => row.p_T },
+  { key: "p_T", name: "p_T (톤 급락 백분위)", color: "#ff6675", value: (row) => row.p_T },
   { key: "p_V", name: "p_V (기사 비중 백분위)", color: "#5795ff", value: (row) => row.p_V, dashed: true },
   { key: "h_gdelt", name: "h_gdelt", color: "#ffb819", value: (row) => row.h_gdelt, width: 2.2 },
 ];
@@ -25,7 +25,9 @@ const toneSeries: TimeSeries<HedgeSignalRow>[] = [
 /** GDELT GKG 뉴스 지표 h_gdelt의 원천 집계와 백분위. */
 export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignalRow[]; latest: HedgeSignalRow | null; params: HedgeParams }) {
   const bands = periodBands(rows, params);
+  const currentRows = rows.filter((row) => row.n_intraday != null);
   const summary = gdeltSummary(rows);
+  const activeCount = currentRows.filter((row) => (row.h_gdelt ?? 0) > 0).length;
   const gate = params.gdelt_tone_threshold;
   const recent = rows.slice(-TABLE_ROWS).reverse();
   return (
@@ -41,10 +43,13 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
           </div>
         </header>
         <div className={styles.formula}>
-          <code>lvr = log((cnt + 1) / nrm), p_T = pct_{params.pct_window}(−tone), p_V = pct_{params.pct_window}(lvr)</code>
+          <code>−Δtone(T) = tone(T−1) − tone(T)</code>
+          <code>p_T = pct_{params.pct_window}(−Δtone), p_V = pct_{params.pct_window}(lvr), lvr = log((cnt + 1) / nrm)</code>
           <code>
             h_gdelt = (max(0, p_T − {gate}) / {(1 - gate).toFixed(2)}) × p_V
-            {latest ? ` = (max(0, ${fixed(latest.p_T)} − ${gate}) / ${(1 - gate).toFixed(2)}) × ${fixed(latest.p_V)} = ${fixed(latest.h_gdelt)}` : ""}
+            {latest?.n_intraday != null
+              ? ` = (max(0, ${fixed(latest.p_T)} − ${gate}) / ${(1 - gate).toFixed(2)}) × ${fixed(latest.p_V)} = ${fixed(latest.h_gdelt)}`
+              : ""}
           </code>
         </div>
         <div className={styles.stats}>
@@ -53,8 +58,8 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
             <strong>{summary.days}일</strong>
           </div>
           <div className={styles.stat}>
-            <span>h_gdelt 발동 (&gt; 0)</span>
-            <strong className={styles.highlight}>{summary.active}일</strong>
+            <span>톤 급락 경보 발동</span>
+            <strong className={styles.highlight}>{activeCount}일</strong>
           </div>
           <div className={styles.stat}>
             <span>미수집 (h_gdelt = 0)</span>
@@ -69,17 +74,17 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
       <section className={styles.block}>
         <header>
           <div>
-            <h3>톤·기사량 백분위와 h_gdelt</h3>
-            <p>p_T가 {gate}를 넘을 때만 h_gdelt가 생기고, p_V를 곱해 기사량이 많을수록 커집니다.</p>
+            <h3>톤 급락·기사량 백분위와 h_gdelt</h3>
+            <p>p_T가 {gate}를 넘으면 기사량 비중 p_V를 반영합니다. 전일이나 당일 톤이 비면 p_T는 0.5입니다.</p>
           </div>
         </header>
         <TimeChart
-          rows={rows}
+          rows={currentRows}
           series={pctSeries}
           label="p_T, p_V, h_gdelt 추이"
           format={(value) => fixed(value, 2)}
           domain={[0, 1]}
-          bands={bands}
+          bands={periodBands(currentRows, params)}
           lines={[{ y: gate, label: `p_T 게이트 ${gate}`, color: "#ff6675" }]}
         />
       </section>
@@ -106,7 +111,7 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
         <header>
           <div>
             <h3>평균 톤</h3>
-            <p>유효 톤이 있는 매칭 기사의 V2Tone 평균입니다. 낮을수록 부정적이며 p_T는 −tone의 백분위입니다.</p>
+            <p>매칭 기사의 평균 톤이 전 거래일보다 낮아질수록 −Δtone이 커집니다.</p>
           </div>
         </header>
         <TimeChart rows={rows} series={toneSeries} label="GDELT 평균 톤 추이" format={(value) => value.toFixed(1)} domain={["auto", "auto"]} bands={bands} lines={[{ y: 0, label: "0" }]} height={200} />
@@ -132,6 +137,7 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
                   <th>기사 수</th>
                   <th>전체 기사</th>
                   <th>톤</th>
+                  <th>−Δtone</th>
                   <th>lvr</th>
                   <th>p_T</th>
                   <th>p_V</th>
@@ -147,10 +153,11 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
                     <td>{count(row.gdelt?.cnt)}</td>
                     <td>{count(row.gdelt?.nrm)}</td>
                     <td>{fixed(row.gdelt?.tone, 2)}</td>
+                    <td>{fixed(row.gdelt?.tone_drop, 2)}</td>
                     <td>{fixed(row.gdelt?.lvr, 2)}</td>
-                    <td>{fixed(row.p_T)}</td>
+                    <td>{fixed(row.n_intraday == null ? null : row.p_T)}</td>
                     <td>{fixed(row.p_V)}</td>
-                    <td className={(row.h_gdelt ?? 0) > 0 ? styles.highlight : ""}>{fixed(row.h_gdelt)}</td>
+                    <td className={row.n_intraday != null && (row.h_gdelt ?? 0) > 0 ? styles.highlight : ""}>{fixed(row.n_intraday == null ? null : row.h_gdelt)}</td>
                   </tr>
                 ))}
               </tbody>

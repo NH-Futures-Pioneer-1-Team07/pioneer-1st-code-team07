@@ -42,6 +42,9 @@ export default function BacktestPanel({
     [data],
   );
   const labels = new Map((data?.strategies ?? []).map((item) => [item.id, item.label]));
+  const version = data?.params.strategy_version;
+  const showIntraday = version === "current" || version === "mixed";
+  const cap = typeof data?.params.intraday_cap_ratio === "number" ? data.params.intraday_cap_ratio : params.intraday_cap_ratio;
   const proxyDays = rows.filter((row) => row.proxy).length;
   const rollDays = rows.filter((row) => row.roll).length;
 
@@ -71,6 +74,14 @@ export default function BacktestPanel({
           </div>
         </header>
         <p className={styles.note}>{SOURCES.find((source) => source.id === priceSource)?.note}</p>
+        {showIntraday && (
+          <p className={styles.note}>
+            전략 h는 기본 헤지를 이월합니다. 현물 보유량의 {pct(cap, 0)}까지 장중 추가 매도하고 당일 청산합니다. 09:05 진입과 15:20 청산을 선물 시가와 종가로 근사해 왕복 비용을 반영합니다.
+          </p>
+        )}
+        {data && version !== "current" && (
+          <p className={styles.note}>{version === "mixed" ? "이전 방식과 현행 방식의 신호가 함께 포함된 결과입니다." : "이전 방식으로 계산된 결과입니다."}</p>
+        )}
       </section>
 
       {data === null ? (
@@ -119,14 +130,17 @@ export default function BacktestPanel({
                       <th>연율 변동성</th>
                       <th>최대 낙폭</th>
                       <th>최악의 날</th>
-                      <th>평균 헤지비율</th>
+                      <th>{showIntraday ? "평균 이월 헤지비율" : "평균 헤지비율"}</th>
                       <th>거래일</th>
+                      {showIntraday && <th>장중 추가일</th>}
                       <th>체결</th>
                       <th>롤오버</th>
                       <th>거래 계약</th>
                       <th>비용(원)</th>
                       <th>현물 손익</th>
                       <th>선물 손익</th>
+                      {showIntraday && <th>장중 추가 손익</th>}
+                      {showIntraday && <th>장중 추가 비용</th>}
                       <th>합계 손익</th>
                       <th>현물 대용일</th>
                     </tr>
@@ -147,12 +161,15 @@ export default function BacktestPanel({
                           </td>
                           <td>{fixed(row.avg_hedge_ratio)}</td>
                           <td>{count(row.trade_days)}</td>
+                          {showIntraday && <td>{count(row.intraday_trade_days)}</td>}
                           <td>{count(row.fills)}</td>
                           <td>{count(row.rolls)}</td>
                           <td>{count(row.contracts_traded)}</td>
                           <td>{count(row.total_cost === null ? null : Math.round(row.total_cost))}</td>
                           <td className={pnlClass(row.spot_pnl)}>{count(row.spot_pnl === null ? null : Math.round(row.spot_pnl))}</td>
                           <td className={pnlClass(row.fut_pnl)}>{count(row.fut_pnl === null ? null : Math.round(row.fut_pnl))}</td>
+                          {showIntraday && <td className={pnlClass(row.intraday_pnl)}>{count(row.intraday_pnl == null ? null : Math.round(row.intraday_pnl))}</td>}
+                          {showIntraday && <td>{count(row.intraday_cost == null ? null : Math.round(row.intraday_cost))}</td>}
                           <td className={pnlClass(row.total_pnl)}>{count(row.total_pnl === null ? null : Math.round(row.total_pnl))}</td>
                           <td>{count(row.proxy_days)}</td>
                         </tr>
@@ -168,7 +185,7 @@ export default function BacktestPanel({
             <header>
               <div>
                 <h3>신호 점검</h3>
-                <p>h_gdelt 발동일 중 현물이 오른 날의 비중이 전체 상승일 비중보다 낮을수록 뉴스 경보의 오경보가 적습니다.</p>
+                <p>현물 상승일은 전일 종가 대비로 집계합니다. 장중 추가 체결일은 추가 수량이 1계약 이상인 날입니다.</p>
               </div>
             </header>
             {data.signal_stats.length === 0 ? (
@@ -182,14 +199,16 @@ export default function BacktestPanel({
                       <th>기간</th>
                       <th>거래일</th>
                       <th>신호 있는 날</th>
-                      <th>N_target 없음</th>
+                      <th>{showIntraday ? "기본 헤지 목표 없음" : "N_target 없음"}</th>
                       <th>h_gdelt 발동</th>
                       <th>발동 빈도</th>
                       <th>발동일 중 상승일</th>
                       <th>발동일 상승 비중</th>
                       <th>전체 상승일 비중</th>
-                      <th>h_cb &gt; 0</th>
-                      <th>h_alt &gt; h_mkt</th>
+                      <th>h_cb &gt; 0{showIntraday && " (참고)"}</th>
+                      <th>{showIntraday ? "뉴스 신호 > 기본 목표" : "h_alt > h_mkt"}</th>
+                      {showIntraday && <th>장중 추가 체결일</th>}
+                      {showIntraday && <th>장중 실제가 체결일</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -206,6 +225,8 @@ export default function BacktestPanel({
                         <td>{pct(row.up_day_share)}</td>
                         <td>{count(row.h_cb_pos_days)}</td>
                         <td>{count(row.h_alt_gt_h_mkt_days)}</td>
+                        {showIntraday && <td>{count(row.intraday_trade_days)}</td>}
+                        {showIntraday && <td>{count(row.intraday_real_trade_days)}</td>}
                       </tr>
                     ))}
                   </tbody>

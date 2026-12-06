@@ -1,15 +1,12 @@
 import type { HedgeOverview } from "../../../apis/types";
 import { dotted } from "../../../data/format";
 import {
-  bindingLabel,
   contractChange,
   fixed,
   flagLabel,
-  formulaLines,
   isWarnFlag,
   kstDateTime,
   pct,
-  rawContracts,
   signedInt,
 } from "../../../data/hedgeView";
 import styles from "./DecisionSummary.module.css";
@@ -38,14 +35,14 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
     );
   }
   const change = contractChange(latest, previous);
-  const lines = formulaLines(latest);
-  const raw = rawContracts(latest.h, params);
+  const hasIntradaySignal = latest.n_intraday != null;
   const bandHold = latest.flags.includes("band_hold");
+  const intradayNote = `보유량의 ${pct(params.intraday_cap_ratio, 0)} 상한 · 당일 청산`;
   const components = [
-    { key: "h_mkt", label: "h_mkt", note: "가격 변동성 타게팅", value: latest.h_mkt, bind: latest.binding === "h_mkt" || latest.binding === "tie" },
-    { key: "h_alt", label: "h_alt", note: "Noisy-OR(뉴스, FOMC)", value: latest.h_alt, bind: latest.binding === "h_alt" || latest.binding === "tie" },
-    { key: "h_gdelt", label: "h_gdelt", note: "글로벌 뉴스 경보", value: latest.h_gdelt, bind: false },
-    { key: "h_cb", label: "h_cb", note: "FOMC 성명서 경보", value: latest.h_cb, bind: false },
+    { key: "h", label: "장중 총 헤지비율", note: "기본 계약 + 장중 추가 계약", value: latest.h },
+    { key: "h_mkt", label: "h_mkt", note: "기본 EWMA 목표비율", value: latest.h_mkt },
+    { key: "h_gdelt", label: "h_gdelt", note: "전일 대비 톤 급락", value: latest.h_gdelt },
+    { key: "h_cb", label: "h_cb", note: "FOMC 참고 전용", value: latest.h_cb },
   ];
 
   return (
@@ -68,54 +65,40 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
       </div>
       {error && <p className={styles.error}>최신 값을 불러오지 못했습니다. {error}</p>}
 
-      <div className={styles.hero}>
-        <article className={`${styles.tile} ${styles.main}`}>
-          <span>최종 헤지비율 h</span>
-          <strong>{fixed(latest.h)}</strong>
-          <small>{pct(latest.h)} · 결정 요인 {bindingLabel(latest.binding)}</small>
-        </article>
-        <article className={`${styles.tile} ${styles.main}`}>
-          <span>목표 매도 계약 수 N_target</span>
-          <strong>{latest.N_target === null ? "—" : `${latest.N_target}계약`}</strong>
-          <small>
-            {change === null
-              ? "직전 신호와 비교할 수 없습니다"
-              : `직전 ${dotted(previous!.date)} ${previous!.N_target}계약 대비 ${signedInt(change)}`}
-          </small>
-        </article>
-        <div className={styles.components}>
-          {components.map((item) => (
-            <article key={item.key} className={`${styles.tile} ${item.bind ? styles.bind : ""}`}>
-              <span>
-                {item.label}
-                {item.bind && <em>결정</em>}
-              </span>
-              <strong>{fixed(item.value)}</strong>
-              <small>{item.note}</small>
-            </article>
-          ))}
+      {hasIntradaySignal ? (
+        <div className={styles.hero}>
+          <article className={`${styles.tile} ${styles.main}`}>
+            <span>기본 이월 헤지</span>
+            <strong>{latest.n_base == null ? "—" : `${latest.n_base}계약`}</strong>
+            <small>{change === null ? "h_mkt로 산출" : `직전 ${dotted(previous!.date)} 대비 ${signedInt(change)}계약`}</small>
+          </article>
+          <article className={`${styles.tile} ${styles.main}`}>
+            <span>장중 추가 헤지</span>
+            <strong>{latest.n_intraday}계약</strong>
+            <small>{intradayNote}</small>
+          </article>
+          <div className={styles.components}>
+            {components.map((item) => (
+              <article key={item.key} className={styles.tile}>
+                <span>{item.label}</span>
+                <strong>{item.key === "h" ? pct(item.value) : fixed(item.value)}</strong>
+                <small>{item.note}</small>
+              </article>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className={styles.note}>이전 방식의 매도 목표 {latest.N_target ?? "—"}계약 · 기본·장중 추가 계약 수는 현행 신호에 표시됩니다.</p>
+      )}
 
-      <div className={styles.formula} aria-label="결합 수식">
-        <code>{lines.alt}</code>
-        <code>{lines.final}</code>
-        <code>
-          N_target = round(h × {params.shares_held.toLocaleString("ko-KR")}주 ÷ {params.contract_multiplier}주)
-          {raw === null ? "" : ` = ${raw}계약`}
-          {bandHold && latest.N_target !== null ? ` → 밴드 유지로 ${latest.N_target}계약` : ""}
-        </code>
-      </div>
-
-      {bandHold && (
+      {hasIntradaySignal && bandHold && (
         <p className={styles.note}>
-          마지막으로 계약 수를 바꾼 날의 h와 차이가 리밸런싱 밴드 {params.rebalance_band.toFixed(2)} 미만이라 직전 목표 계약 수를
-          유지합니다.
+          마지막으로 적용한 h_mkt와의 차이가 밴드 {pct(params.rebalance_band, 0)}p 미만이라 기본 이월 계약 수를 유지합니다.
         </p>
       )}
       {latest.cb_doc_date && (
         <p className={styles.note}>
-          h_cb는 {dotted(latest.cb_doc_date)} FOMC 성명서 기준이며 반영 후 {latest.cb_age ?? "—"}거래일이 지났습니다 (반감기{" "}
+          참고용 h_cb는 {dotted(latest.cb_doc_date)} FOMC 성명서 기준이며 계산에 반영한 지 {latest.cb_age ?? "—"}거래일이 지났습니다 (반감기{" "}
           {params.cb_half_life_days}거래일).
         </p>
       )}

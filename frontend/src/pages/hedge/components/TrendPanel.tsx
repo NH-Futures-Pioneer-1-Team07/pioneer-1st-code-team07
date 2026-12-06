@@ -1,50 +1,52 @@
 import type { HedgeParams, HedgeSignalRow } from "../../../apis/types";
-import { formatNumber } from "../../../data/format";
-import { compactWon, fixed, periodBands } from "../../../data/hedgeView";
+import { compactWon, fixed, pct, periodBands } from "../../../data/hedgeView";
 import TimeChart from "./TimeChart";
 import type { TimeSeries } from "./TimeChart";
 import styles from "./HedgeSection.module.css";
 
 const ratioSeries: TimeSeries<HedgeSignalRow>[] = [
-  { key: "h", name: "h (최종)", color: "#ffb819", value: (row) => row.h, width: 2.2 },
-  { key: "h_mkt", name: "h_mkt", color: "#5795ff", value: (row) => row.h_mkt },
-  { key: "h_alt", name: "h_alt", color: "#ff6675", value: (row) => row.h_alt, dashed: true },
+  { key: "h", name: "장중 총 헤지비율", color: "#ffb819", value: (row) => row.h, width: 2.2 },
+  { key: "h_mkt", name: "h_mkt (기본 목표)", color: "#5795ff", value: (row) => row.h_mkt },
+  { key: "h_gdelt", name: "h_gdelt (뉴스 경보)", color: "#ff6675", value: (row) => row.h_gdelt, dashed: true },
 ];
 
 const contractSeries: TimeSeries<HedgeSignalRow>[] = [
-  { key: "N_target", name: "N_target (매도 계약)", color: "#49c99b", value: (row) => row.N_target, kind: "step", width: 2 },
+  { key: "n_base", name: "기본 이월 계약", color: "#49c99b", value: (row) => row.n_base, kind: "step", width: 2 },
+  { key: "n_intraday", name: "장중 추가 계약", color: "#ffb819", value: (row) => row.n_intraday, kind: "bar" },
 ];
 
 const spotSeries: TimeSeries<HedgeSignalRow>[] = [
   { key: "spot", name: "삼성전자 종가", color: "#b78cff", value: (row) => row.spot_close, width: 1.8 },
 ];
 
-/** 최종 헤지비율과 두 구성 요소, 목표 계약 수, 현물 종가의 추이. */
+/** 전략 h의 헤지비율, 기본·추가 계약 수, 현물 종가 추이. */
 export default function TrendPanel({ rows, params }: { rows: HedgeSignalRow[]; params: HedgeParams }) {
   const bands = periodBands(rows, params);
-  const maxContracts = Math.ceil(params.shares_held / params.contract_multiplier);
+  const currentRows = rows.filter((row) => row.n_intraday != null);
+  const currentBands = periodBands(currentRows, params);
+  const maxContracts = Math.floor(params.shares_held / params.contract_multiplier);
   return (
     <div className={styles.section}>
       <section className={styles.block}>
         <header>
           <div>
-            <h3>헤지비율 h = max(h_mkt, h_alt)</h3>
-            <p>노란 선이 두 경보 중 큰 값입니다. 기준 설정({params.train_start.slice(0, 7)}~{params.train_end.slice(0, 7)}, σ_target 계산)·적용 구간을 옅게 칠했습니다.</p>
+            <h3>전략 h 장중 헤지비율</h3>
+            <p>장중 총 헤지비율은 기본 이월분과 장중 추가분을 합한 현물 대비 비율입니다.</p>
           </div>
         </header>
-        <TimeChart rows={rows} series={ratioSeries} label="h, h_mkt, h_alt 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={bands} />
+        <TimeChart rows={currentRows} series={ratioSeries} label="장중 총 헤지비율과 기본·뉴스 신호 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={currentBands} />
       </section>
       <section className={styles.block}>
         <header>
           <div>
-            <h3>목표 매도 계약 수 N_target</h3>
+            <h3>기본 이월 계약과 장중 추가 계약</h3>
             <p>
-              h × {formatNumber(params.shares_held)}주 ÷ {params.contract_multiplier}주를 반올림하고, 마지막으로 계약 수를 바꾼 날의 h와 차이가 밴드{" "}
-              {params.rebalance_band.toFixed(2)} 미만이면 직전 계약 수를 유지합니다. 최대 {maxContracts}계약.
+              기본 헤지에는 {pct(params.rebalance_band, 0)}p 밴드를 적용합니다. 장중 추가분은 현물 보유량의{" "}
+              {pct(params.intraday_cap_ratio, 0)}까지 매도하고 당일 청산합니다.
             </p>
           </div>
         </header>
-        <TimeChart rows={rows} series={contractSeries} label="목표 매도 계약 수 추이" format={(value) => `${value}`} domain={[0, maxContracts]} bands={bands} height={200} />
+        <TimeChart rows={currentRows} series={contractSeries} label="기본 이월 및 장중 추가 매도 계약 수 추이" format={(value) => `${value}`} domain={[0, Math.max(1, maxContracts)]} bands={currentBands} height={200} />
       </section>
       <section className={styles.block}>
         <header>

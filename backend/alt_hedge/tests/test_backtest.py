@@ -57,6 +57,15 @@ def put_sig(conn, rows):
     )
 
 
+def put_intraday_sig(conn, rows):
+    """rows: (date, h_mkt, N_base, N_intraday)."""
+    conn.executemany(
+        "INSERT INTO signals_daily (date, h_mkt, N_target, N_base, N_intraday, flags) "
+        "VALUES (?, ?, ?, ?, ?, 'gdelt_gkg')",
+        [(d, hm, base, base, intraday) for d, hm, base, intraday in rows],
+    )
+
+
 def day(res, strategy, d):
     df = res["daily"]
     return df[(df["strategy"] == strategy) & (df["date"] == d)].iloc[0]
@@ -117,6 +126,60 @@ def test_roll_closes_old_opens_new_with_both_leg_costs(conn):
     m = res["metrics"]
     row = m[(m["period"] == "full") & (m["strategy"] == "strategy")].iloc[0]
     assert row["rolls"] == 1 and row["contracts_traded"] == 150
+
+
+@pytest.mark.parametrize("cost_rate", [0.0005, 0.001])
+def test_intraday_cost_roll_and_next_day_carry(conn, cost_rate):
+    dates = ["2023-03-06", "2023-03-07", "2023-03-08"]
+    put_spot(conn, [(d, 100, 100) for d in ["2023-03-03", *dates]])
+    put_fut(conn, "CONT", MAR, [(dates[0], 201, 202), (dates[1], 204, 203)])
+    put_fut(conn, "A11T4000", APR, [(dates[1], 210, 207), (dates[2], 209, 212)])
+    put_intraday_sig(conn, [(dates[0], 0.15, 20, 10), (dates[1], 0.15, 20, 20)])
+    res = backtest.run_backtest(conn, {**CFG, "cost_rate": cost_rate}, dates[0], dates[-1])
+    assert res["params"]["strategy_version"] == "current"
+
+    roll = day(res, "strategy", dates[1])
+    market = day(res, "h_mkt_only", dates[1])
+    assert roll["roll"] and roll["expiry"] == APR
+    assert roll["n_prev"] == roll["n_base"] == roll["n"] == market["n"] == 20
+    assert roll["n_intraday"] == 20 and market["n_intraday"] == 0
+    assert roll["fut_pnl_overnight"] == market["fut_pnl_overnight"] == -20 * 10 * (204 - 202)
+    assert roll["intraday_pnl"] == 20 * 10 * (210 - 207)
+    assert roll["fut_pnl_intraday"] == market["fut_pnl_intraday"] + roll["intraday_pnl"]
+    assert roll["intraday_cost"] == pytest.approx(cost_rate * 20 * 10 * (210 + 207))
+    assert roll["cost"] == pytest.approx(market["cost"] + roll["intraday_cost"])
+    assert roll["contracts_traded"] == 80 and roll["fills"] == 4
+
+    next_day = day(res, "strategy", dates[2])
+    assert next_day["signal_hold"] and next_day["n_intraday"] == 0
+    assert next_day["n_prev"] == next_day["n_base"] == 20
+    assert next_day["fut_pnl_overnight"] == -20 * 10 * (209 - 207)
+    assert next_day["total_pnl"] == day(res, "h_mkt_only", dates[2])["total_pnl"]
+    metrics = res["metrics"].query("period == 'full' and strategy == 'strategy'").iloc[0]
+    stats = res["signal_stats"].set_index("period").loc["full"]
+    for row in (metrics, stats):
+        assert row["intraday_trade_days"] == row["intraday_real_trade_days"] == 2
+    assert metrics["intraday_pnl"] == 20 * 10 * (210 - 207) + 10 * 10 * (201 - 202)
+
+
+def test_one_contract_intraday_without_base_uses_proxy_round_trip(conn):
+    dates = ["2023-03-03", "2023-03-06"]
+    put_spot(conn, [("2023-03-02", 100, 100), (dates[0], 103, 101), (dates[1], 110, 109)])
+    put_fut(conn, "CONT", MAR, [(dates[0], 200, None), (dates[1], 201, 203)])
+    put_intraday_sig(conn, [(dates[0], 0.0, 0, 1), (dates[1], 0.0, 0, 0)])
+    res = backtest.run_backtest(conn, CFG, dates[0], dates[-1])
+
+    news = day(res, "strategy", dates[0])
+    assert news["proxy"] and news["price_src_intraday"] == "spot"
+    assert news["expiry"] == MAR and news["n_base"] == 0 and news["n_intraday"] == 1
+    assert news["intraday_pnl"] == 10 * (103 - 101)
+    assert news["cost"] == pytest.approx(0.0005 * 10 * (103 + 101))
+    assert news["contracts_traded"] == news["fills"] == 2
+    tomorrow = day(res, "strategy", dates[1])
+    assert tomorrow["n_prev"] == tomorrow["fut_pnl_overnight"] == 0
+    assert tomorrow["price_src_overnight"] == ""
+    metrics = res["metrics"].query("period == 'full' and strategy == 'strategy'").iloc[0]
+    assert metrics["intraday_trade_days"] == 1 and metrics["intraday_real_trade_days"] == 0
 
 
 def test_proxy_fallback_never_crosses_contracts(conn):
@@ -242,6 +305,9 @@ def test_gkg_backtest_cli_requires_current_source_signals(conn):
     with pytest.raises(ValueError, match=day):
         backtest._check_saved_signals(conn, {}, day, day)
     conn.execute("UPDATE signals_daily SET flags = 'gdelt_gkg,gdelt_missing' WHERE date = ?", (day,))
+    with pytest.raises(ValueError, match="현행 전략 신호 누락"):
+        backtest._check_saved_signals(conn, {}, day, day)
+    conn.execute("UPDATE signals_daily SET N_intraday = 0 WHERE date = ?", (day,))
     backtest._check_saved_signals(conn, {}, day, day)
 
 

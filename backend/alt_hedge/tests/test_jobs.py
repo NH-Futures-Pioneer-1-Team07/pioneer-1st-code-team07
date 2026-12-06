@@ -126,7 +126,7 @@ def test_gkg_signal_requires_timely_source_receipt(conn, cfg, monkeypatch):
 
     def run(db, start, end, run_cfg):
         observed.append(run_cfg.get("gdelt_unavailable_date"))
-        return pd.DataFrame([{"N_target": None, "h": 0.0, "flags": ""}])
+        return pd.DataFrame([{"N_base": 0, "N_intraday": 0, "h": 0.0, "flags": ""}])
 
     monkeypatch.setattr(jobs.pipeline, "run", run)
     ctx = jobs.JobContext(conn, cfg, date.fromisoformat(T))

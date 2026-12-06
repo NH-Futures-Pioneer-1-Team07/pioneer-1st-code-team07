@@ -6,21 +6,23 @@
 | 신호 | T에서 사용하는 정보 |
 |---|---|
 | h_mkt | 직전 거래일(T-1)까지의 종가 (T 종가 미사용) |
-| h_gdelt | E(T) = T 07:00 KST까지의 GDELT 시간봉 (`compute_daily_gdelt_metrics`) |
-| h_cb | `release_utc` <= 그 거래일 08:00 KST인 가장 최근 FOMC 성명서 |
+| h_gdelt | T 07:00 KST까지의 GDELT 시간봉으로 계산한 전 거래일 대비 톤 급락 |
+| h_cb | T 08:00 KST 이전에 발표된 최근 FOMC 성명서 (참고 전용) |
 
 flags (쉼표 구분):
 
 | flag | 의미 |
 |---|---|
-| spot_missing | 직전 거래일 종가 없음 → h, N_target NULL, 리밸런싱 없음 (§5) |
-| mkt_warmup | EWMA·목표변동성 미확정으로 h_mkt NaN → h_mkt 없이 h = h_alt |
+| spot_missing | 직전 거래일 종가 없음 → 기본 계약 유지, 장중 추가 없음 |
+| mkt_warmup | EWMA·목표변동성 미확정 → 기본 계약 유지, 장중 추가 없음 |
 | gdelt_missing | GDELT 미수집 → h_gdelt = 0 (§5) |
 | gdelt_gkg | 해당 실행에서 BigQuery GKG 시간봉 사용 |
 | gdelt_zero | 구간 기사 0건 |
 | gdelt_na | 상태는 정상이나 h_gdelt NaN(백분위 이력 부족 등) → h_gdelt = 0 |
 | cb_score_missing | 반영 대상 성명서에 `lm_version` 점수 행 없음 → h_cb = 0 |
-| band_hold | |h - 마지막 적용 h| < rebalance_band → 직전 N_target 유지 |
+| band_hold | 시장 헤지비율과 마지막 적용값의 차이가 밴드 미만 → 기본 계약 유지 |
+
+`N_target`은 호환용 `N_base` 별칭이다. `N_intraday`는 장중에만 보유한다.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ import pandas as pd
 from alt_hedge import signals
 from alt_hedge.collect import gdelt as gdelt_mod
 from alt_hedge.config import load_config
-from alt_hedge.db import init_db
+from alt_hedge.db import has_intraday_columns, init_db
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,8 @@ SIGNAL_COLUMNS = [
     "h",
     "N_target",
     "flags",
+    "N_base",
+    "N_intraday",
 ]
 
 
@@ -132,7 +136,7 @@ def _load_gdelt(conn: sqlite3.Connection, start: date, end: date, cfg: dict[str,
     if not conn.execute(
         "SELECT 1 FROM gdelt_gkg_hourly WHERE norm IS NOT NULL LIMIT 1"
     ).fetchone():
-        raise ValueError("BigQuery GKG 시간봉이 없습니다. 먼저 gdelt import-gkg 명령으로 CSV를 적재하세요.")
+        return {}
     df = gdelt_mod.compute_daily_gdelt_metrics(
         conn,
         hist_start,
@@ -212,29 +216,46 @@ def _load_fomc(conn: sqlite3.Connection, version: str) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def _target_contracts(h: float, cfg: dict[str, Any]) -> int:
-    x = h * float(cfg.get("shares_held", 1000)) / float(cfg.get("contract_multiplier", 10))
-    return int(math.floor(x + 0.5))
+def _target_contracts(h: float, shares: float, mult: float) -> int:
+    return math.floor(h * shares / mult + 0.5)
 
 
 def _split_flags(flags: str | None) -> list[str]:
     return [f for f in (flags or "").split(",") if f]
 
 
-def load_last_applied(conn: sqlite3.Connection, before: str) -> tuple[float, int] | None:
-    """`before` 이전에 저장된 마지막 적용(h, N_target)을 반환한다 (band_hold 행 제외)."""
+def _market_band_holds(h_mkt: float, anchor: float | None, band: float) -> bool:
+    return anchor is not None and abs(h_mkt - anchor) < band
+
+
+def _load_market_anchor(conn: sqlite3.Connection, before: str, start: str, band: float) -> float | None:
+    """저장된 기본 밴드 앵커를 읽고, 전환 전 데이터는 시장 신호만으로 복원한다."""
+    if has_intraday_columns(conn):
+        row = conn.execute(
+            """
+            SELECT h_mkt FROM signals_daily
+            WHERE date < ? AND h_mkt IS NOT NULL AND N_base IS NOT NULL AND N_intraday IS NOT NULL
+              AND instr(',' || coalesce(flags, '') || ',', ',band_hold,') = 0
+            ORDER BY date DESC LIMIT 1
+            """,
+            (before,),
+        ).fetchone()
+        if row is not None:
+            return float(row[0])
+
+    anchor = None
     rows = conn.execute(
         """
-        SELECT date, h, N_target, flags FROM signals_daily
-        WHERE date < ? AND h IS NOT NULL AND N_target IS NOT NULL
-        ORDER BY date DESC
+        SELECT h_mkt FROM signals_daily
+        WHERE date >= ? AND date < ? AND h_mkt IS NOT NULL AND N_target IS NOT NULL
+        ORDER BY date
         """,
-        (before,),
-    ).fetchall()
-    for r in rows:
-        if "band_hold" not in _split_flags(r[3]):
-            return float(r[1]), int(r[2])
-    return None
+        (start, before),
+    )
+    for (h_mkt,) in rows:
+        if not _market_band_holds(h_mkt, anchor, band):
+            anchor = h_mkt
+    return anchor
 
 
 # ---------------------------------------------------------------------------
@@ -245,17 +266,12 @@ def load_last_applied(conn: sqlite3.Connection, before: str) -> tuple[float, int
 def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date, cfg: dict[str, Any]) -> pd.DataFrame:
     """[start, end] KRX 거래일의 신호를 날짜순으로 계산한다 (저장하지 않음)."""
     lm_version = cfg.get("lm_version")
-    if not lm_version:
-        raise ValueError(
-            "config의 lm_version이 비어 있습니다. lm_versions 테이블에 적재한 2022년 이전 LM 사전 버전을 "
-            "config.yaml의 lm_version에 지정하세요."
-        )
     d_start, d_end = _parse_date(start), _parse_date(end)
     targets = gdelt_mod.get_krx_sessions(d_start, d_end) if d_end >= d_start else []
     if not targets:
         return pd.DataFrame(columns=SIGNAL_COLUMNS)
 
-    docs = _load_fomc(conn, str(lm_version))
+    docs = _load_fomc(conn, str(lm_version)) if lm_version else []
     hist_start = d_start - timedelta(days=GDELT_HISTORY_DAYS)
     if docs:
         hist_start = min(hist_start, min(doc["eff_date"] for doc in docs) - timedelta(days=7))
@@ -275,7 +291,17 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
     band = float(cfg.get("rebalance_band", 0.10))
     cap = float(cfg.get("cb_cap", 0.02))
     half_life = float(cfg.get("cb_half_life_days", 5))
-    state = load_last_applied(conn, targets[0].isoformat())
+    shares = float(cfg.get("shares_held", 1000))
+    mult = float(cfg.get("contract_multiplier", 10))
+    cap_ratio = float(cfg.get("intraday_cap_ratio", 0.20))
+    if not (math.isfinite(shares) and shares > 0 and math.isfinite(mult) and mult > 0):
+        raise ValueError("shares_held와 contract_multiplier는 양수여야 합니다.")
+    if not 0 <= cap_ratio <= 1:
+        raise ValueError("intraday_cap_ratio는 0 이상 1 이하여야 합니다.")
+    max_contracts = math.floor(shares / mult)
+    cap_contracts = math.floor(cap_ratio * shares / mult)
+    anchor = _load_market_anchor(conn, targets[0].isoformat(), str(cfg.get("backtest_start", "2023-01-01")), band)
+    n_base = min(max_contracts, _target_contracts(anchor, shares, mult)) if anchor is not None else 0
     eff_idx = [doc["eff_idx"] for doc in docs]
 
     records: list[dict[str, Any]] = []
@@ -285,6 +311,7 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
         flags: list[str] = []
         rec: dict[str, Any] = {c: None for c in SIGNAL_COLUMNS}
         rec["date"] = ts
+        rec["N_intraday"] = 0
 
         # h_gdelt
         flags.append("gdelt_gkg")
@@ -294,6 +321,7 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
             rec["p_T"], rec["p_V"] = g["p_T"], g["p_V"]
         if status == "missing":
             flags.append("gdelt_missing")
+            rec["p_T"] = 0.5
             h_gdelt = 0.0
         else:
             if status == "zero":
@@ -304,7 +332,7 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
                 h_gdelt = 0.0
         rec["h_gdelt"] = h_gdelt
 
-        # h_cb: 이 거래일 08:00 KST 이전에 발표된 가장 최근 성명서
+        # h_cb: 이 거래일 08:00 KST 이전 최근 성명서 (참고 지표)
         h_cb = 0.0
         pos = bisect.bisect_right(eff_idx, ti)
         if pos > 0:
@@ -316,8 +344,7 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
             delta = doc["delta_lm"] if doc["delta_lm"] is not None else 0.0
             h_cb = signals.compute_h_cb(delta, age, cap=cap, half_life_days=half_life)
         rec["h_cb"] = h_cb
-        h_alt = signals.combine_h_alt(h_gdelt, h_cb)
-        rec["h_alt"] = h_alt
+        rec["h_alt"] = h_gdelt
 
         # h_mkt: 직전 거래일 종가까지
         prev = sessions[ti - 1] if ti > 0 else None
@@ -333,26 +360,24 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
         rec["h_mkt"] = h_mkt
         if h_mkt is None:
             flags.append("mkt_warmup")
-            h = h_alt
         else:
-            h = signals.combine_final_h(h_mkt, h_alt)
-        rec["h"] = h
+            market_target = _target_contracts(h_mkt, shares, mult)
+            if _market_band_holds(h_mkt, anchor, band):
+                flags.append("band_hold")
+            else:
+                anchor = h_mkt
+                n_base = min(max_contracts, market_target)
+            raw_add = _target_contracts(max(h_mkt, h_gdelt), shares, mult) - market_target
+            rec["N_intraday"] = min(cap_contracts, max(0, raw_add), max_contracts - n_base)
 
-        # 리밸런싱 밴드
-        if state is not None and abs(h - state[0]) < band:
-            flags.append("band_hold")
-            rec["N_target"] = state[1]
-        else:
-            n = _target_contracts(h, cfg)
-            rec["N_target"] = n
-            state = (h, n)
-
+        rec["N_target"] = rec["N_base"] = n_base
+        rec["h"] = (n_base + rec["N_intraday"]) * mult / shares
         rec["flags"] = ",".join(flags)
         records.append(rec)
 
     df = pd.DataFrame(records, columns=SIGNAL_COLUMNS)
-    df["N_target"] = df["N_target"].astype("Int64")
-    df["cb_age"] = df["cb_age"].astype("Int64")
+    for column in ("N_target", "N_base", "N_intraday", "cb_age"):
+        df[column] = df[column].astype("Int64")
     return df
 
 
@@ -366,7 +391,7 @@ def store_signals(conn: sqlite3.Connection, df: pd.DataFrame) -> int:
         for k, v in rec.items():
             if v is None or v is pd.NA or (isinstance(v, float) and math.isnan(v)):
                 row[k] = None
-            elif k in ("N_target", "cb_age"):
+            elif k in ("N_target", "N_base", "N_intraday", "cb_age"):
                 row[k] = int(v)
             elif k in ("date", "cb_doc_date", "flags"):
                 row[k] = str(v)
@@ -376,11 +401,11 @@ def store_signals(conn: sqlite3.Connection, df: pd.DataFrame) -> int:
     cols = ", ".join(SIGNAL_COLUMNS)
     params = ", ".join(f":{c}" for c in SIGNAL_COLUMNS)
     updates = ", ".join(f"{c} = excluded.{c}" for c in SIGNAL_COLUMNS if c != "date")
-    conn.executemany(
-        f"INSERT INTO signals_daily ({cols}) VALUES ({params}) ON CONFLICT(date) DO UPDATE SET {updates}",
-        rows,
-    )
-    conn.commit()
+    with conn:
+        conn.executemany(
+            f"INSERT INTO signals_daily ({cols}) VALUES ({params}) ON CONFLICT(date) DO UPDATE SET {updates}",
+            rows,
+        )
     return len(rows)
 
 
@@ -392,8 +417,11 @@ def run(conn: sqlite3.Connection, start: str | date, end: str | date, cfg: dict[
 
 
 def load_signals(conn: sqlite3.Connection, start: str | date, end: str | date) -> pd.DataFrame:
+    columns = SIGNAL_COLUMNS if has_intraday_columns(conn) else [
+        *SIGNAL_COLUMNS[:-2], "NULL AS N_base", "NULL AS N_intraday"
+    ]
     rows = conn.execute(
-        f"SELECT {', '.join(SIGNAL_COLUMNS)} FROM signals_daily WHERE date >= ? AND date <= ? ORDER BY date",
+        f"SELECT {', '.join(columns)} FROM signals_daily WHERE date >= ? AND date <= ? ORDER BY date",
         (_parse_date(start).isoformat(), _parse_date(end).isoformat()),
     ).fetchall()
     return pd.DataFrame([tuple(r) for r in rows], columns=SIGNAL_COLUMNS)

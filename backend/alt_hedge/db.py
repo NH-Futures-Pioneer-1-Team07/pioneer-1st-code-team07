@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS signals_daily (
     h_alt REAL,
     h REAL,
     N_target INTEGER,
+    N_base INTEGER,
+    N_intraday INTEGER,
     flags TEXT
 );
 
@@ -118,8 +120,24 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def has_intraday_columns(conn: sqlite3.Connection) -> bool:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(signals_daily)")}
+    return {"N_base", "N_intraday"} <= columns
+
+
 def init_db(db_path: str | Path) -> sqlite3.Connection:
     conn = connect(db_path)
-    conn.executescript(SCHEMA_SQL)
-    conn.commit()
+    try:
+        conn.executescript(SCHEMA_SQL)
+        if not has_intraday_columns(conn):
+            # CLI와 서버가 동시에 구 DB를 열어도 한 번만 열을 추가한다.
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(signals_daily)")}
+            for name in ("N_base", "N_intraday"):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE signals_daily ADD COLUMN {name} INTEGER")
+        conn.commit()
+    except Exception:
+        conn.close()
+        raise
     return conn

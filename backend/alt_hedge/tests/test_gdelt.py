@@ -117,9 +117,9 @@ def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
     assert out.loc[1, "p_T"] == 0.5
     assert out.loc[1, "p_V"] == 0.0
     assert out.loc[1, "h_gdelt"] == 0.0
-    assert out.loc[2, "p_T"] == 1.0
+    assert out.loc[2, "p_T"] == 0.5  # 직전 거래일의 tone 결측
     assert out.loc[2, "p_V"] == 1.0
-    assert out.loc[2, "h_gdelt"] == 1.0
+    assert out.loc[2, "h_gdelt"] == 0.0
 
     # DB 기반 XKRX 구간 [E(T-1), E(T)) 경계 테스트 (시간봉은 시작 시각 라벨)
     # 2026-11-30(월)의 직전 거래일은 2026-11-27(금) → I(2026-11-30) = [2026-11-26 22:00Z, 2026-11-29 22:00Z) (72시간)
@@ -136,11 +136,13 @@ def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
     assert daily_df.loc[0, "nrm"] == 72 * 10000.0
     assert math.isclose(daily_df.loc[0, "tone"], (-1.0 * 10.0 + -4.0 * 20.0) / 30.0)
     assert list(daily_df.columns) == [
-        "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt",
+        "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt", "tone_drop",
     ]
     assert daily_df.loc[0, "hours_present"] == 72
     assert daily_df.loc[0, "status"] == "ok"
-    assert daily_df.loc[0, ["p_T", "p_V", "h_gdelt"]].isna().all()
+    assert daily_df.loc[0, ["p_V", "tone_drop"]].isna().all()
+    assert daily_df.loc[0, "p_T"] == 0.5
+    assert daily_df.loc[0, "h_gdelt"] == 0.0
     conn.close()
 
 
@@ -193,10 +195,10 @@ def test_daily_metrics_missing_excluded_from_history(tmp_path: Path) -> None:
         }, missing={"2026-11-30T20:00:00Z"})
         daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-02").set_index("date")
         assert list(daily["status"]) == ["ok", "missing", "ok"]
-        # 공백일 값이 이력에 들어갔다면 p_V = 0.5, p_T = 0.5가 된다.
+        # 공백일 기사량은 이력에서 제외한다. 톤 변화는 전일 결측으로 비활성화한다.
         assert daily.loc["2026-12-02", "p_V"] == 1.0
-        assert daily.loc["2026-12-02", "p_T"] == 1.0
-        assert daily.loc["2026-12-02", "h_gdelt"] == 1.0
+        assert daily.loc["2026-12-02", "p_T"] == 0.5
+        assert daily.loc["2026-12-02", "h_gdelt"] == 0.0
     finally:
         conn.close()
 
@@ -216,13 +218,14 @@ def test_daily_metrics_empty_columns_match_nonempty(tmp_path: Path) -> None:
 def test_daily_metrics_window_and_tone_threshold(tmp_path, window, threshold, expected) -> None:
     conn = init_db(tmp_path / "threshold.db")
     try:
-        fill_gkg(conn, "2026-11-26T22:00:00Z", "2026-12-01T22:00:00Z", {
+        fill_gkg(conn, "2026-11-26T22:00:00Z", "2026-12-02T22:00:00Z", {
             "2026-11-29T21:00:00Z": (10, -1.0),
-            "2026-11-30T21:00:00Z": (20, -3.0),
-            "2026-12-01T21:00:00Z": (30, -2.0),
+            "2026-11-30T21:00:00Z": (20, -2.0),
+            "2026-12-01T21:00:00Z": (30, -6.0),
+            "2026-12-02T21:00:00Z": (40, -8.0),
         })
-        daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-02", pct_window=window, tone_threshold=threshold)
-        assert daily.loc[2, "h_gdelt"] == pytest.approx(expected)
+        daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-03", pct_window=window, tone_threshold=threshold)
+        assert daily.loc[3, "h_gdelt"] == pytest.approx(expected)
     finally:
         conn.close()
 

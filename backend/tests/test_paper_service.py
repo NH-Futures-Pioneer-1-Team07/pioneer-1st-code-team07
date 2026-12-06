@@ -170,10 +170,19 @@ def test_시작_전에는_대기_상태다(env):
     assert env.status() == {"phase": "idle", "run": None, "last_run": None}
 
 
-def test_실시간_체결이_전략을_거쳐_주문과_체결_기록이_된다(env):
+def test_실시간_체결이_전략을_거쳐_주문과_체결_기록이_된다(env, monkeypatch):
     started = env.start().json()
     env.wait(lambda: env.hub and env.hub[0].started)
 
+    place = env.broker.place
+
+    def place_entry(side, quantity):
+        number = place(side, quantity)
+        # 체결 통지를 기다리는 동안 대조 작업에서 미체결 주문이 조회된다.
+        env.broker.open_list = [record(side, number, OrderStatus.ACCEPTED, quantity=quantity)]
+        return number
+
+    monkeypatch.setattr(env.broker, "place", place_entry)
     env.emit(trade(243000.0))
     env.wait(lambda: env.broker.place_calls)
     assert env.broker.place_calls == [(Side.BUY, 1)]
@@ -182,6 +191,8 @@ def test_실시간_체결이_전략을_거쳐_주문과_체결_기록이_된다(
     env.emit(OrderEvent(order_no, "", CODE, Side.BUY, OrderStatus.FILLED, 1, 1, 0, 243000.0, 1, 0, "", "", ""))
     env.broker.positions_list = [account_position(Side.BUY, 1)]
     env.wait(lambda: env.status().get("lots"))
+    env.broker.open_list = []
+    monkeypatch.setattr(env.broker, "place", place)
     status = env.status()
     assert status["lots"][0]["quantity"] == 1
     assert status["pnl"]["fee_estimated"] is True

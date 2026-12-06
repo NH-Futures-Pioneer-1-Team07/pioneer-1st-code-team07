@@ -17,7 +17,7 @@ const FLAG_LABELS: Record<string, string> = {
   cb_score_missing: "FOMC 채점 없음",
   spot_missing: "현물 종가 결측(신호 없음)",
   mkt_warmup: "변동성 예열 중",
-  band_hold: "밴드 유지",
+  band_hold: "기본 헤지 밴드 유지",
 };
 
 /** 주의가 필요한 플래그. 화면에서 경고 색으로 표시한다. */
@@ -25,13 +25,6 @@ const WARN_FLAGS = new Set(["gdelt_missing", "gdelt_na", "cb_score_missing", "sp
 
 export const flagLabel = (flag: string) => FLAG_LABELS[flag] ?? flag;
 export const isWarnFlag = (flag: string) => WARN_FLAGS.has(flag);
-
-export function bindingLabel(binding: HedgeSignalRow["binding"]): string {
-  if (binding === "h_mkt") return "h_mkt (가격 변동성)";
-  if (binding === "h_alt") return "h_alt (뉴스·FOMC 대체지표)";
-  if (binding === "tie") return "h_mkt = h_alt (동률)";
-  return dash;
-}
 
 /** 0~1 비율을 소수 자릿수로 보인다. 값이 없으면 `—`. */
 export const fixed = (value: number | null | undefined, digits = 3) =>
@@ -58,26 +51,10 @@ export function kstDateTime(iso: string | null | undefined): string {
   return `${kst.slice(0, 10).replaceAll("-", ".")} ${kst.slice(11, 16)}`;
 }
 
-/** 직전 신호 대비 목표 매도 계약 수 변화. 어느 쪽이든 없으면 null. */
+/** 직전 신호 대비 기본 이월 계약 수 변화. 이전 방식의 목표는 비교에서 빠진다. */
 export function contractChange(latest: HedgeSignalRow | null, previous: HedgeSignalRow | null): number | null {
-  if (latest?.N_target == null || previous?.N_target == null) return null;
-  return latest.N_target - previous.N_target;
-}
-
-/** 결합 수식에 실제 값을 넣은 문장. 값이 없으면 `—`로 채운다. */
-export function formulaLines(row: HedgeSignalRow): { alt: string; final: string } {
-  const gd = row.h_gdelt;
-  const rest = gd === null ? null : 1 - gd;
-  return {
-    alt: `h_alt = h_gdelt + (1 − h_gdelt) × h_cb = ${fixed(gd)} + ${fixed(rest)} × ${fixed(row.h_cb)} = ${fixed(row.h_alt)}`,
-    final: `h = max(h_mkt, h_alt) = max(${fixed(row.h_mkt)}, ${fixed(row.h_alt)}) = ${fixed(row.h)}`,
-  };
-}
-
-/** 헤지비율 h를 그대로 계약 수로 바꿨을 때의 값. 밴드 유지 판단을 설명할 때 쓴다. */
-export function rawContracts(h: number | null, params: Pick<HedgeParams, "shares_held" | "contract_multiplier">): number | null {
-  if (h === null || params.contract_multiplier <= 0) return null;
-  return Math.round((h * params.shares_held) / params.contract_multiplier);
+  if (latest?.n_base == null || previous?.n_base == null) return null;
+  return latest.n_base - previous.n_base;
 }
 
 export type RangeId = "3M" | "6M" | "1Y" | "all";

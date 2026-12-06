@@ -63,16 +63,16 @@ def compute_h_gdelt(
     window: int = 252,
     tone_threshold: float = 0.75,
 ) -> pd.DataFrame:
-    """원본 일 지표에 과거 기준 p_T, p_V와 악재 게이트 h_gdelt를 추가한다."""
+    """전 거래일 대비 톤 급락과 기사량의 과거 순위로 장중 경보를 계산한다."""
     if not 0 <= tone_threshold < 1:
         raise ValueError("tone_threshold must be in [0, 1)")
     result = df.copy()
-    tone = result["tone"].astype(float)
-    result["p_T"] = rolling_pct_prior(-tone, window).where(tone.notna(), 0.5)
+    tone_drop = -result["tone"].astype(float).diff()
+    result["tone_drop"] = tone_drop
+    result["p_T"] = rolling_pct_prior(tone_drop, window).where(tone_drop.notna(), 0.5)
     result["p_V"] = rolling_pct_prior(result["lvr"].astype(float), window)
-    result["h_gdelt"] = (
-        (result["p_T"] - tone_threshold).clip(lower=0) / (1 - tone_threshold)
-    ) * result["p_V"]
+    gate = (result["p_T"] - tone_threshold).clip(lower=0) / (1 - tone_threshold)
+    result["h_gdelt"] = (gate * result["p_V"]).where(tone_drop.notna(), 0.0)
     return result
 
 
@@ -101,13 +101,3 @@ def compute_h_cb(
     if age_days < 0:
         return 0.0
     return min(max(0.0, delta_lm) / cap, 1.0) * (0.5 ** (age_days / half_life_days))
-
-
-def combine_h_alt(h_gdelt: float, h_cb: float) -> float:
-    """Noisy-OR로 잔여 노출에 중앙은행 헤지를 추가한다."""
-    return h_gdelt + (1 - h_gdelt) * h_cb
-
-
-def combine_final_h(h_mkt: float, h_alt: float) -> float:
-    """시장 기본 방어선과 대체지표 중 큰 헤지비율을 사용한다."""
-    return max(h_mkt, h_alt)

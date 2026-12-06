@@ -116,6 +116,7 @@ def test_신호에_현물_종가_결정_쪽_GDELT가_붙는다(client, db_path):
     assert second["binding"] == "h_alt"
     assert second["flags"] == ["gdelt_gkg"]
     assert second["N_target"] == 80 and second["cb_age"] == 20
+    assert second["n_base"] is None and second["n_intraday"] is None
     g = second["gdelt"]
     assert (g["cnt"], g["nrm"], g["tone"], g["hours_present"], g["status"]) == (144.0, 7200.0, -1.0, 72, "ok")
     assert isinstance(g["lvr"], float)
@@ -150,6 +151,7 @@ def test_FOMC_반영일과_최대_h_cb(client, db_path):
     body = client.get("/api/hedge/fomc").json()
 
     assert body["version"] == "LM_2020" and body["cap"] == 0.02
+    assert body["reference_only"] is True
     row = body["rows"][0]
     # 19:00Z = 02-02 04:00 KST → 그날 08:00 KST 신호부터 반영
     assert row["effective_date"] == "2023-02-02"
@@ -185,3 +187,32 @@ def test_백테스트를_날짜별_전략_비교로_준다(client, db_path):
     assert all(isinstance(s["period"], str) for s in body["signal_stats"])
     assert client.get("/api/hedge/backtest?price_source=spot").json()["params"]["price_source"] == "spot"
     assert client.get("/api/hedge/backtest?price_source=x").status_code == 422
+
+
+def test_hedge_api_splits_base_and_intraday_contracts(client, db_path):
+    seed(db_path)
+    conn = init_db(db_path)
+    with conn:
+        conn.executemany(
+            "UPDATE signals_daily SET N_target = ?, N_base = ?, N_intraday = ? WHERE date = ?",
+            [(50, 50, 0, "2023-03-03"), (30, 30, 20, "2023-03-06"), (None, None, 0, "2023-03-07")],
+        )
+    conn.close()
+
+    overview = client.get("/api/hedge/overview").json()
+    assert overview["params"]["intraday_cap_ratio"] == 0.20
+    assert overview["previous"]["n_base"] == overview["previous"]["N_target"] == 30
+    assert overview["previous"]["n_intraday"] == 20
+    assert overview["latest"]["n_base"] is None and overview["latest"]["n_intraday"] == 0
+
+    report = client.get("/api/hedge/backtest").json()
+    assert report["params"]["strategy_version"] == "current"
+    assert report["strategies"][0] == {"id": "strategy", "label": "전략 h (기본 + 장중 추가)"}
+    active, next_day = report["daily"][1:]
+    assert active["n"]["strategy"] == active["n_base"]["strategy"] == active["n_base"]["h_mkt_only"] == 30
+    assert active["n_intraday"]["strategy"] == 20
+    assert next_day["n_base"]["strategy"] == 30 and next_day["n_intraday"]["strategy"] == 0
+    full = next(row for row in report["metrics"] if (row["period"], row["strategy"]) == ("full", "strategy"))
+    assert full["intraday_trade_days"] == full["intraday_real_trade_days"] == 1
+    assert full["intraday_pnl"] == 400
+    assert full["intraday_cost"] == pytest.approx(20.5)

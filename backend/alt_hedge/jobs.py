@@ -269,11 +269,10 @@ def step_signals(ctx: JobContext) -> str:
     if df is None or df.empty:
         raise StepError("신호 행이 계산되지 않음")
     rec = df.iloc[-1]
-    n = rec["N_target"]
     if "spot_missing" in (rec["flags"] or "").split(","):
         # pipeline.run이 저장한 거래 보류 행은 상태 확인에 사용한다.
         raise StepError("직전 거래일 현물 종가 없음 (리밸런싱 보류)")
-    return f"h={rec['h']} N_target={None if n is None or str(n) == '<NA>' else int(n)} flags={rec['flags'] or ''}"
+    return f"h={rec['h']} N_base={rec['N_base']} N_intraday={rec['N_intraday']} flags={rec['flags'] or ''}"
 
 
 def _gkg_received_in_time(job: dict[str, Any], trade_date: date, cfg: dict[str, Any]) -> bool:

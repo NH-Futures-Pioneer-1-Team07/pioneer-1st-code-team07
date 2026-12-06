@@ -4,21 +4,21 @@
 
 | 전략 id | 선물 매도 계약 수 |
 |---|---|
-| strategy | `signals_daily.N_target` (파이프라인이 밴드 0.10을 이미 적용) |
+| strategy | 기본 이월 `N_base`와 당일 청산 `N_intraday` |
 | no_hedge | 0 (현물만 보유) |
-| h_mkt_only | round(h_mkt × shares_held / multiplier), 파이프라인과 같은 밴드 규칙을 백테스트에서 재계산 |
+| h_mkt_only | 전략과 동일한 `N_base` |
 
 체결·손익 규칙:
 
 | 항목 | 규칙 |
 |---|---|
 | 포지션 | 현물 `shares_held`주 상시 매수 + 선물 N계약 매도 (승수 `contract_multiplier`) |
-| 체결 | 거래일 T의 선물 거래는 T 선물 시가에 체결 (09:05 주문 근사) |
+| 체결 | 시가에 기본 헤지 조정과 추가 헤지 매도(09:05 근사), 종가에 추가분 환매수(15:20 근사) |
 | 롤오버 | `front_contract(T, roll_days_before_expiry)`가 바뀌면 T 시가에 구 월물 청산·신 월물 진입 |
 | 비용 | 모든 체결에 편도 `cost_rate`(기본 0.05%) × 가격 × 승수 × |계약 수|, 롤 두 다리 모두 포함 |
-| N_target NULL·신호 없음 | 직전 포지션 유지 (거래 없음, 롤오버는 수행) |
+| N_base NULL·신호 없음 | 직전 기본 포지션 유지, 장중 추가 없음 (롤오버는 수행) |
 | 현물 손익 | shares × (종가_T − 종가_T-1) |
-| 선물 손익 | 이월분: −N_prev × 승수 × (시가_T − 종가_T-1), 구 월물 기준 / 당일분: −N × 승수 × (종가_T − 시가_T), 보유 월물 기준 |
+| 선물 손익 | 이월분은 직전 기본 계약 수 × 승수 × (전일 종가 − 당일 시가), 당일분은 (기본 + 추가) 계약 수 × 승수 × (시가 − 종가) |
 | 자산 | 초기 현물 평가액(시작 직전 거래일 종가 × shares) + 누적 손익 − 누적 비용 |
 
 선물 가격 해석 (월물 = 만기일로 식별):
@@ -30,6 +30,7 @@
 손익 구간(leg)의 두 가격이 모두 같은 월물 선물 가격일 때만 선물 가격을 쓰고, 하나라도
 없으면 그 구간 두 가격 모두 현물로 계산한다. 서로 다른 월물 사이 수익률(롤 갭)은 계산하지 않는다.
 `price_source='spot'`이면 모든 구간을 현물 대용으로 계산한다(일관된 민감도 실행).
+이전 버전 저장 행은 기존 N_target 이월 규칙으로 읽을 수 있다.
 """
 
 from __future__ import annotations
@@ -48,13 +49,13 @@ import pandas as pd
 
 from alt_hedge.collect import futures as fut_mod
 from alt_hedge.config import PACKAGE_DIR, load_config
-from alt_hedge.db import init_db
+from alt_hedge.db import has_intraday_columns, init_db
 
 logger = logging.getLogger(__name__)
 
 STRATEGIES = ("strategy", "no_hedge", "h_mkt_only")
 STRATEGY_LABELS = {
-    "strategy": "전략 h = max(h_mkt, h_alt)",
+    "strategy": "전략 h (기본 + 장중 추가)",
     "no_hedge": "무헤지 (현물만)",
     "h_mkt_only": "h_mkt 단독",
 }
@@ -76,12 +77,16 @@ DAILY_COLUMNS = [
     "expiry",
     "n_prev",
     "n",
+    "n_base",
+    "n_intraday",
     "h_applied",
     "spot_close",
     "spot_pnl",
     "fut_pnl_overnight",
     "fut_pnl_intraday",
     "fut_pnl",
+    "intraday_pnl",
+    "intraday_cost",
     "cost",
     "total_pnl",
     "equity",
@@ -151,22 +156,24 @@ def _load_futures(conn: sqlite3.Connection, start: str, end: str) -> dict[tuple[
 
 
 def _load_signals(conn: sqlite3.Connection, start: str, end: str) -> dict[str, dict[str, Any]]:
+    intraday_columns = "N_base, N_intraday" if has_intraday_columns(conn) else "NULL, NULL"
     rows = conn.execute(
-        "SELECT date, h_mkt, h_gdelt, h_cb, h_alt, h, N_target, flags FROM signals_daily "
+        f"SELECT date, h_mkt, h_gdelt, h_cb, h_alt, h, N_target, flags, {intraday_columns} FROM signals_daily "
         "WHERE date >= ? AND date <= ? ORDER BY date",
         (start, end),
     ).fetchall()
     out = {}
     for r in rows:
-        n = r[6]
         out[str(r[0])[:10]] = {
             "h_mkt": _num(r[1]),
             "h_gdelt": _num(r[2]),
             "h_cb": _num(r[3]),
             "h_alt": _num(r[4]),
             "h": _num(r[5]),
-            "N_target": None if n is None else int(n),
+            "N_target": None if r[6] is None else int(r[6]),
             "flags": r[7] or "",
+            "N_base": None if r[8] is None else int(r[8]),
+            "N_intraday": None if r[9] is None else int(r[9]),
         }
     return out
 
@@ -193,8 +200,16 @@ def target_paths(
     strat: list[int | None] = []
     mkt: list[int | None] = []
     state: tuple[float, int] | None = None
+    max_contracts = math.floor(shares / mult)
     for d in dates:
         s = sig.get(d)
+        if s is not None and s.get("N_intraday") is not None:
+            n_base = s["N_base"]
+            if n_base is not None:
+                n_base = max(0, min(n_base, max_contracts))
+            strat.append(n_base)
+            mkt.append(n_base)
+            continue
         strat.append(None if s is None else s["N_target"])
         if s is None or s["N_target"] is None or s["h_mkt"] is None:
             # 신호 없음·spot_missing·mkt_warmup: 리밸런싱하지 않는다.
@@ -256,19 +271,23 @@ def simulate(
     cost_rate: float,
     initial_equity: float,
     strategy: str,
+    intraday_targets: list[int] | None = None,
 ) -> pd.DataFrame:
-    """한 전략의 일별 손익을 계산한다. 시작 전 선물 포지션은 0이다."""
+    """시작 포지션은 0이며 장 마감 뒤에는 기본 포지션만 남는다."""
     recs: list[dict[str, Any]] = []
     n_prev = 0
     c_prev: fut_mod.Contract | None = None
     equity = initial_equity
     p = prev_date
-    for d, target, c in zip(dates, targets, contracts):
+    addons = intraday_targets if intraday_targets is not None else [0] * len(dates)
+    max_contracts = math.floor(shares / mult)
+    for d, target, c, addon in zip(dates, targets, contracts, addons, strict=True):
         spot_open, spot_close = book.spot[d]
         spot_prev_close = book.spot[p][1] if p is not None else spot_open
         spot_pnl = shares * (spot_close - spot_prev_close)
 
         n = n_prev if target is None else int(target)
+        n_intraday = max(0, min(addon, max_contracts - n)) if target is not None else 0
         expiry = c.expiry.isoformat()
         cost = 0.0
         traded = 0
@@ -286,8 +305,9 @@ def simulate(
 
         # 당일분: 새 포지션을 보유 월물로 시가 → 종가
         o, cl, src_in = book.leg(expiry, d, "open", d, "close")
-        in_pnl = -n * mult * (cl - o) if n else 0.0
-        if not n:
+        intraday_pnl = n_intraday * mult * (o - cl)
+        in_pnl = n * mult * (o - cl) + intraday_pnl
+        if not (n or n_intraday):
             src_in = ""
 
         if n_prev and c_prev is not None and c_prev.expiry != c.expiry:
@@ -304,6 +324,12 @@ def simulate(
             traded += abs(n - n_prev)
             fills += 1
 
+        intraday_cost = cost_rate * mult * n_intraday * (o + cl)
+        if n_intraday:
+            cost += intraday_cost
+            traded += 2 * n_intraday
+            fills += 2
+
         fut_pnl = on_pnl + in_pnl
         total = spot_pnl + fut_pnl - cost
         ret = total / equity if equity else math.nan
@@ -313,16 +339,20 @@ def simulate(
                 "date": d,
                 "strategy": strategy,
                 "contract_prev": c_prev.code if (c_prev is not None and n_prev) else "",
-                "contract": c.code if n else "",
-                "expiry": expiry if n else "",
+                "contract": c.code if n or n_intraday else "",
+                "expiry": expiry if n or n_intraday else "",
                 "n_prev": n_prev,
                 "n": n,
+                "n_base": n,
+                "n_intraday": n_intraday,
                 "h_applied": n * mult / shares,
                 "spot_close": spot_close,
                 "spot_pnl": spot_pnl,
                 "fut_pnl_overnight": on_pnl,
                 "fut_pnl_intraday": in_pnl,
                 "fut_pnl": fut_pnl,
+                "intraday_pnl": intraday_pnl,
+                "intraday_cost": intraday_cost,
                 "cost": cost,
                 "total_pnl": total,
                 "equity": equity,
@@ -375,6 +405,12 @@ def run_backtest(
     shares = float(cfg.get("shares_held", 1000))
     mult = float(cfg.get("contract_multiplier", 10))
     band = float(cfg.get("rebalance_band", 0.10))
+    cap_ratio = float(cfg.get("intraday_cap_ratio", 0.20))
+    if not (math.isfinite(shares) and shares > 0 and math.isfinite(mult) and mult > 0):
+        raise ValueError("shares_held와 contract_multiplier는 양수여야 합니다.")
+    if not 0 <= cap_ratio <= 1:
+        raise ValueError("intraday_cap_ratio는 0 이상 1 이하여야 합니다.")
+    cap_contracts = math.floor(cap_ratio * shares / mult)
     roll_days = int(cfg.get("roll_days_before_expiry", 2))
     cost_rate = float(cfg.get("cost_rate", DEFAULT_COST_RATE))
 
@@ -406,6 +442,7 @@ def run_backtest(
     initial_equity = shares * (spot[prev_date][1] if prev_date else spot[dates[0]][0])
 
     paths = target_paths(dates, sig, shares=shares, mult=mult, band=band)
+    intraday = [min(cap_contracts, (sig.get(d) or {}).get("N_intraday") or 0) for d in dates]
     daily = pd.concat(
         [
             simulate(
@@ -419,23 +456,30 @@ def run_backtest(
                 cost_rate=cost_rate,
                 initial_equity=initial_equity,
                 strategy=name,
+                intraday_targets=intraday if name == "strategy" else None,
             )
             for name in STRATEGIES
         ],
         ignore_index=True,
     )
 
+    signal_cols = ("h_mkt", "h_gdelt", "h_cb", "h_alt", "h", "N_target", "N_base", "N_intraday", "flags")
     sig_df = pd.DataFrame(
         [
             {
                 "date": d,
                 "spot_ret": (spot[d][1] / spot[prev][1] - 1) if prev is not None else math.nan,
-                **{k: (sig.get(d) or {}).get(k) for k in ("h_mkt", "h_gdelt", "h_cb", "h_alt", "h", "N_target", "flags")},
+                **{k: (sig.get(d) or {}).get(k) for k in signal_cols},
                 "signal_missing": d not in sig,
             }
             for d, prev in zip(dates, [prev_date] + dates[:-1])
         ]
     )
+    strategy_daily = daily[daily["strategy"] == "strategy"]
+    sig_df["intraday_traded"] = (strategy_daily["n_intraday"] > 0).to_numpy()
+    sig_df["intraday_real_traded"] = sig_df["intraday_traded"] & (
+        strategy_daily["price_src_intraday"] == "futures"
+    ).to_numpy()
 
     periods = _periods(cfg, start_s, dates[-1])
     metrics = []
@@ -450,8 +494,10 @@ def run_backtest(
         if not ss.empty:
             stats.append({"period": pname, **signal_stats(ss)})
 
-    sig_cols = sig_df[["date", "spot_ret", "h_mkt", "h_gdelt", "h_cb", "h_alt", "h", "N_target", "flags"]]
+    sig_cols = sig_df[["date", "spot_ret", *signal_cols]]
     daily = daily.merge(sig_cols, on="date", how="left")
+    versions = {sig[d]["N_intraday"] is not None for d in dates if d in sig}
+    version = "current" if versions == {True} else "mixed" if len(versions) > 1 else "legacy"
     return {
         "daily": daily,
         "metrics": pd.DataFrame(metrics),
@@ -464,6 +510,8 @@ def run_backtest(
             "shares_held": shares,
             "contract_multiplier": mult,
             "rebalance_band": band,
+            "intraday_cap_ratio": cap_ratio,
+            "strategy_version": version,
             "roll_days_before_expiry": roll_days,
             "cost_rate": cost_rate,
             "initial_equity": initial_equity,
@@ -484,6 +532,7 @@ def compute_metrics(sub: pd.DataFrame) -> dict[str, Any]:
     curve = np.concatenate([[eq_start], eq_end])
     running_max = np.maximum.accumulate(curve)
     rets = sub["ret"].astype(float)
+    intraday_traded = sub["n_intraday"] > 0
     return {
         "days": int(len(sub)),
         "total_return": float(curve[-1] / eq_start - 1),
@@ -493,6 +542,10 @@ def compute_metrics(sub: pd.DataFrame) -> dict[str, Any]:
         "worst_day_date": str(sub.loc[rets.idxmin(), "date"]),
         "avg_hedge_ratio": float(sub["h_applied"].mean()),
         "trade_days": int((sub["fills"] > 0).sum()),
+        "intraday_trade_days": int(intraday_traded.sum()),
+        "intraday_real_trade_days": int((intraday_traded & (sub["price_src_intraday"] == "futures")).sum()),
+        "intraday_cost": float(sub["intraday_cost"].sum()),
+        "intraday_pnl": float(sub["intraday_pnl"].sum()),
         "fills": int(sub["fills"].sum()),
         "rolls": int(sub["roll"].sum()),
         "contracts_traded": int(sub["contracts_traded"].sum()),
@@ -506,7 +559,7 @@ def compute_metrics(sub: pd.DataFrame) -> dict[str, Any]:
 
 
 def signal_stats(ss: pd.DataFrame) -> dict[str, Any]:
-    """h_gdelt 발동일과 상승일 겹침(오경보), h_alt > h_mkt 일수."""
+    """뉴스 발동과 장중 추가 체결을 구분한다."""
     h_gdelt = pd.to_numeric(ss["h_gdelt"], errors="coerce")
     h_alt = pd.to_numeric(ss["h_alt"], errors="coerce")
     h_mkt = pd.to_numeric(ss["h_mkt"], errors="coerce")
@@ -525,6 +578,8 @@ def signal_stats(ss: pd.DataFrame) -> dict[str, Any]:
         "up_day_share": float(up.mean()),
         "h_cb_pos_days": int((pd.to_numeric(ss["h_cb"], errors="coerce") > 0).sum()),
         "h_alt_gt_h_mkt_days": int((h_alt > h_mkt).sum()),
+        "intraday_trade_days": int(ss["intraday_traded"].sum()),
+        "intraday_real_trade_days": int(ss["intraday_real_traded"].sum()),
     }
 
 
@@ -553,6 +608,10 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
 
     p = results["params"]
     m = results["metrics"]
+    version = p["strategy_version"]
+    labels = dict(STRATEGY_LABELS)
+    if version != "current":
+        labels["strategy"] = "전략 h (이전 방식)" if version == "legacy" else "전략 h (이전·현행 신호 혼합)"
     lines = [
         "# 삼성전자 동적 헤지 백테스트",
         "",
@@ -562,6 +621,8 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
         + (" (월물·연결선물, 없으면 현물 대용)" if p["price_source"] == "futures" else " (전 구간 현물 대용)"),
         f"- 현물 {p['shares_held']:,.0f}주 보유, 선물 승수 {p['contract_multiplier']:,.0f}, "
         f"밴드 {p['rebalance_band']}, 만기 {p['roll_days_before_expiry']}거래일 전 롤, 편도 비용 {p['cost_rate'] * 100:.3f}%",
+        f"- 전략: {labels['strategy']} (`strategy`)",
+        f"- 장중 추가 한도: 현물 보유량의 {_pct(p['intraday_cap_ratio'], 1)}, 1계약부터 집행",
         f"- 초기 자산(시작 직전 종가 × 보유 주식): {_won(p['initial_equity'])}원",
         "",
         "## 기간",
@@ -576,28 +637,32 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
         "",
         "## 성과 지표",
         "",
-        "| 기간 | 전략 | 거래일 | 총수익률 | 연율 변동성 | 최대낙폭 | 최악일 | 평균 헤지비율 | 거래일수 | 체결 | 롤 | 거래 계약 | 비용(원) | 대용 가격일 |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| 기간 | 전략 | 거래일 | 총수익률 | 연율 변동성 | 최대낙폭 | 최악일 | 평균 이월 헤지율 | 거래일수 | 체결 | 롤 | 거래 계약 | 비용(원) | 대용 가격일 | 장중 추가일 | 추가일 중 실제 선물가 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in m.to_dict("records"):
         lines.append(
-            f"| {PERIOD_LABELS.get(r['period'], r['period'])} | {STRATEGY_LABELS[r['strategy']]} | {r['days']} | "
+            f"| {PERIOD_LABELS.get(r['period'], r['period'])} | {labels[r['strategy']]} | {r['days']} | "
             f"{_pct(r['total_return'])} | {_pct(r['ann_vol'])} | {_pct(r['max_drawdown'])} | "
             f"{_pct(r['worst_day'])} ({r['worst_day_date']}) | {r['avg_hedge_ratio']:.3f} | {r['trade_days']} | "
-            f"{r['fills']} | {r['rolls']} | {r['contracts_traded']} | {_won(r['total_cost'])} | {r['proxy_days']} |"
+            f"{r['fills']} | {r['rolls']} | {r['contracts_traded']} | {_won(r['total_cost'])} | {r['proxy_days']} | "
+            f"{r['intraday_trade_days']} | {r['intraday_real_trade_days']} |"
         )
 
     lines += [
         "",
         "## 손익 분해 (원)",
         "",
-        "| 기간 | 전략 | 현물 손익 | 선물 손익 | 비용 | 합계 |",
-        "|---|---|---:|---:|---:|---:|",
+        "장중 추가 손익과 비용은 선물 손익과 전체 비용에 각각 포함됩니다.",
+        "",
+        "| 기간 | 전략 | 현물 손익 | 선물 손익 | 비용 | 합계 | 장중 추가 손익(비용 전) | 장중 추가 왕복 비용 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for r in m.to_dict("records"):
         lines.append(
-            f"| {PERIOD_LABELS.get(r['period'], r['period'])} | {STRATEGY_LABELS[r['strategy']]} | {_won(r['spot_pnl'])} | "
-            f"{_won(r['fut_pnl'])} | {_won(-r['total_cost'])} | {_won(r['total_pnl'])} |"
+            f"| {PERIOD_LABELS.get(r['period'], r['period'])} | {labels[r['strategy']]} | {_won(r['spot_pnl'])} | "
+            f"{_won(r['fut_pnl'])} | {_won(-r['total_cost'])} | {_won(r['total_pnl'])} | "
+            f"{_won(r['intraday_pnl'])} | {_won(-r['intraday_cost'])} |"
         )
 
     st = results["signal_stats"]
@@ -605,14 +670,15 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
         "",
         "## 신호 점검",
         "",
-        "| 기간 | 거래일 | 신호 있는 날 | N_target NULL | h_gdelt>0 일수 | 빈도 | 그중 현물 상승일 | 상승일 비중 | 전체 상승일 비중 | h_cb>0 일수 | h_alt>h_mkt 일수 |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| 기간 | 거래일 | 신호 있는 날 | 이월 목표 없음 | 뉴스 신호일 | 빈도 | 신호일 중 현물 상승일 | 상승일 비중 | 전체 상승일 비중 | FOMC 참고 경보일 | h_alt>h_mkt 일수 | 장중 추가일 | 실제 선물가 추가일 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in st.to_dict("records"):
         lines.append(
             f"| {PERIOD_LABELS.get(r['period'], r['period'])} | {r['days']} | {r['signal_days']} | {r['n_target_null_days']} | "
             f"{r['h_gdelt_pos_days']} | {_pct(r['h_gdelt_pos_freq'], 1)} | {r['h_gdelt_pos_up_days']} | "
-            f"{_pct(r['h_gdelt_pos_up_share'], 1)} | {_pct(r['up_day_share'], 1)} | {r['h_cb_pos_days']} | {r['h_alt_gt_h_mkt_days']} |"
+            f"{_pct(r['h_gdelt_pos_up_share'], 1)} | {_pct(r['up_day_share'], 1)} | {r['h_cb_pos_days']} | "
+            f"{r['h_alt_gt_h_mkt_days']} | {r['intraday_trade_days']} | {r['intraday_real_trade_days']} |"
         )
 
     lines += [
@@ -621,15 +687,16 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
         "",
         "| 항목 | 규칙 |",
         "|---|---|",
-        "| 체결 | 거래일 T 선물 시가 (09:05 주문 근사) |",
+        "| 체결 | 선물 시가에 기본 헤지 조정과 추가분 매도(09:05 근사), 종가에 추가분만 환매수(15:20 근사) |",
         "| 롤오버 | `front_contract(T)` 변경일 시가에 구 월물 청산·신 월물 진입, 두 다리 모두 비용 |",
-        "| 비용 | 편도 비용률 × 체결가 × 승수 × 계약 수 |",
+        "| 비용 | 모든 체결에 편도 비용률 × 체결가 × 승수 × 계약 수. 장중 추가분은 시가·종가 양쪽에 적용 |",
         "| 현물 손익 | 보유 주식 × (종가_T − 종가_T-1) |",
-        "| 선물 손익 | 이월분 −N_prev×승수×(시가_T − 종가_T-1, 구 월물) + 당일분 −N×승수×(종가_T − 시가_T, 보유 월물) |",
+        "| 선물 손익 | 이월은 직전 `n_base`만 구 월물로 평가. 장중은 `n_base + n_intraday`를 보유 월물로 평가 |",
         "| 선물 가격 | 같은 만기 월물 행 → 같은 만기 연결선물 행 → 현물 시가·종가 대용(베이시스 무시) |",
         "| 대용 규칙 | 손익 구간 두 가격 중 하나라도 선물 가격이 없으면 그 구간 전체를 현물로 계산, 월물 간 수익률 미계산 |",
-        "| 신호 결측 | `N_target` NULL(spot_missing)·신호 행 없음 → 직전 포지션 유지 |",
-        "| h_mkt 단독 | round(h_mkt × 보유 주식 / 승수), |h_mkt − 마지막 적용 h_mkt| < 밴드면 유지, 백테스트 시작 시 상태 초기화 |",
+        "| 신호 결측 | 이월 목표 결측이면 직전 기본 포지션 유지. 장중 추가 수량은 0 |",
+        "| h_mkt 단독 | 전략 h의 `N_base`로 동일한 기본 포지션을 적용. `N_target`은 기본 목표의 호환 필드 |",
+        "| 뉴스 및 FOMC | 전일 대비 톤 급락과 기사량으로 장중 추가를 결정. FOMC는 참고 지표 |",
         "| 일수익률 | 당일 손익 / 전일 자산, 연율 변동성 = 표준편차 × √252 |",
         "| 기간 지표 | 전체 구간 한 번 실행 후 기간별로 잘라 계산 (기간 시작 자산 = 직전일 자산) |",
         "| 오경보 점검 | h_gdelt>0인 날 중 현물 종가 상승(종가_T > 종가_T-1) 비중 |",
@@ -663,11 +730,13 @@ def _check_saved_signals(conn: sqlite3.Connection, cfg: dict[str, Any], start: s
     dates = [session.isoformat() for session in sessions]
     missing = [
         day for day in dates
-        if day not in signals or "gdelt_gkg" not in signals[day]["flags"].split(",")
+        if day not in signals
+        or signals[day]["N_intraday"] is None
+        or "gdelt_gkg" not in signals[day]["flags"].split(",")
     ]
     if missing:
         raise ValueError(
-            f"현재 설정으로 계산한 신호 누락 {len(missing)}거래일 (첫 날짜 {missing[0]}). "
+            f"현행 전략 신호 누락 {len(missing)}거래일 (첫 날짜 {missing[0]}). "
             "먼저 alt_hedge.pipeline run으로 같은 기간의 신호를 저장하세요."
         )
 
