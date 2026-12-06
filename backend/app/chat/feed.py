@@ -70,6 +70,11 @@ class FillWatcher:
             self._thread = threading.Thread(target=self._run, daemon=True)
             self._thread.start()
 
+    def prepare(self) -> None:
+        """주문을 내기 전에 부른다. 지금 내역을 읽어 둬야(처음 조회가 실패했더라도) 이번 체결을 알릴 수 있다."""
+        self.start()
+        self.poll_once()
+
     def stop(self) -> None:
         self._stop.set()
 

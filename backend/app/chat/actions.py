@@ -84,7 +84,7 @@ class Actions:
             summary += "\n주의: 실행 중인 전략의 종목이라 전략의 주문과 섞일 수 있어요."
 
         def run() -> str:
-            self._watcher.start()  # 주문 전의 내역을 먼저 읽어 둬야 이번 체결을 알릴 수 있다
+            self._watcher.prepare()
             try:
                 order_no = self._send_order(symbol.market, symbol.code, order_side, quantity, price)
             except BusinessError as error:
@@ -104,15 +104,15 @@ class Actions:
             raise ActionError("이미 실행 중인 전략이 있습니다. 전략은 한 번에 하나만 실행할 수 있습니다")
         name = registered.manifest.name
         extra = f" (파라미터 {params})" if params else ""
-        summary = f"'{name}' 전략의 모의매매를 시작하시겠어요?{extra}"
+        summary = f"'{name}'의 모의매매를 시작하시겠어요?{extra}"
 
         def run() -> str:
-            self._watcher.start()
+            self._watcher.prepare()
             try:
                 self._trading.start(strategy_id, params or None)
             except TradingRejected as rejected:
                 return f"전략을 시작하지 못했어요. {rejected.message}"
-            return f"네, '{name}' 전략을 시작했어요. 체결이 생기면 알려 드릴게요."
+            return f"네, '{name}'을(를) 시작했어요. 체결이 생기면 알려 드릴게요."
 
         return self._add(summary, run)
 
@@ -122,15 +122,19 @@ class Actions:
         if not status.get("run"):
             raise ActionError("실행 중인 전략이 없습니다")
         name = status.get("strategy")
-        summary = f"실행 중인 '{name}' 전략을 종료하시겠어요?\n전략의 미체결 주문을 취소하고 보유분을 청산합니다."
+        run_id = status["run"]["run_id"]
+        summary = f"실행 중인 '{name}'을(를) 종료하시겠어요?\n전략의 미체결 주문을 취소하고 보유분을 청산합니다."
 
         def run() -> str:
-            self._watcher.start()
+            self._watcher.prepare()
+            current = self._trading.status().get("run")
+            if not current or current["run_id"] != run_id:
+                return f"'{name}'은(는) 이미 끝났어요. 실행 중인 전략을 다시 확인해 주세요."
             try:
                 self._trading.stop()
             except TradingRejected as rejected:
                 return f"전략을 종료하지 못했어요. {rejected.message}"
-            return f"네, '{name}' 전략을 종료할게요. 끝나면 알려 드릴게요."
+            return f"네, '{name}'을(를) 종료할게요. 끝나면 알려 드릴게요."
 
         return self._add(summary, run)
 
@@ -146,8 +150,11 @@ class Actions:
         )
 
         def run() -> str:
-            self._watcher.start()
-            threading.Thread(target=self._liquidate, args=(markets,), daemon=True).start()
+            self._watcher.prepare()
+            # 실행 중인 전략의 시장을 먼저 정리해야 다른 시장을 정리하는 동안 새 주문이 나가지 않는다.
+            running = self._running_market()
+            ordered = sorted(markets, key=lambda market: market != running)
+            threading.Thread(target=self._liquidate, args=(ordered,), daemon=True).start()
             return "네, 전체 청산을 진행할게요. 결과가 나오면 알려 드릴게요."
 
         return self._add(summary, run)
@@ -190,6 +197,11 @@ class Actions:
             return set()
         instrument = registered.manifest.instruments[0]
         return {instrument.code or "", *(leg.code for leg in instrument.legs or [])}
+
+    def _running_market(self) -> str | None:
+        run = self._trading.status().get("run")
+        registered = self._registry.get(run["strategy_id"]) if run else None
+        return registered.manifest.instruments[0].market if registered else None
 
     def _nh_order(self, market: str, code: str, side: Side, quantity: int, price: float | None) -> str:
         client = NHClient(self._settings, market=market)

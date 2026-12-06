@@ -33,6 +33,7 @@ SYSTEM_PROMPT = """너는 NH선물 모의계좌를 다루는 매매 도우미다
 - 주문, 전략 시작·종료, 전체 청산은 propose_ 도구를 부른다. 도구는 확인/취소 버튼을 띄울 뿐 실행하지 않는다.
   버튼 아래에서 확인해 달라고만 말하고, 실행했다고 말하지 않는다. 확인은 버튼으로만 받는다.
 - 전략은 한 번에 하나만 실행할 수 있다.
+- 전략 상태를 물으면 운용 단계, 시세 연결, 신규 주문 차단 사유, 손익, 보유 수량, 마지막 판단 중 도구 결과에 있는 것을 알려 준다.
 - 매매 추천이나 투자 조언은 하지 않는다.
 - 도구가 error를 돌려주면 그 이유를 그대로 알린다."""
 
@@ -73,7 +74,8 @@ class ChatService:
         self._ensure_watching()
         with self._lock:
             self._proposed = []
-            message = "\n".join([*self._notes, text])
+            notes = list(self._notes)
+            message = "\n".join([*notes, text])
             try:
                 if self._chat is None:
                     prompt = f"{SYSTEM_PROMPT}\n오늘은 {datetime.now(KST):%Y-%m-%d}(한국 시간)이다."
@@ -82,15 +84,15 @@ class ChatService:
             except Exception as error:
                 logger.exception("Vertex AI 호출 실패")
                 raise ChatUnavailable(f"AI 응답을 받지 못했습니다: {type(error).__name__}") from error
-            self._notes = []
+            del self._notes[: len(notes)]  # 답을 기다리는 동안 생긴 안내는 남긴다
             actions = list(self._proposed)
         return {"text": reply or ("아래 내용을 확인해 주세요." if actions else "답을 만들지 못했어요."), "actions": actions}
 
     def decide(self, action_id: str, approve: bool) -> dict[str, str]:
         summary, text = self.actions.decide(action_id, approve)
-        with self._lock:
-            choice = "확인" if approve else "취소"
-            self._notes.append(f"[안내: 사용자가 '{summary}'에 {choice}을 눌렀고 결과는 '{text}'였다]")
+        # 답을 기다리는 중에도 버튼 결과는 바로 돌려줘야 하므로 잠금을 잡지 않는다.
+        choice = "확인" if approve else "취소"
+        self._notes.append(f"[안내: 사용자가 '{summary}'에 {choice}을 눌렀고 결과는 '{text}'였다]")
         return {"text": text}
 
     def events(self, after: int | None) -> dict[str, Any]:
@@ -228,7 +230,7 @@ class ChatService:
             last = status.get("last_run") or {}
             result = last.get("status") if last.get("run_id") == previous["run_id"] else None
             suffix = f" (결과: {result})" if result else ""
-            self.feed.push(f"'{name}' 전략 실행이 끝났어요.{suffix}")
+            self.feed.push(f"'{name}' 실행이 끝났어요.{suffix}")
 
     # ---- Vertex AI ----
 
@@ -238,7 +240,12 @@ class ChatService:
         from google.genai import types
 
         project = self._settings.vertex_project or google.auth.default()[1]
-        client = genai.Client(vertexai=True, project=project, location=self._settings.vertex_location)
+        client = genai.Client(
+            vertexai=True,
+            project=project,
+            location=self._settings.vertex_location,
+            http_options=types.HttpOptions(timeout=60_000),
+        )
         self._client = client  # 채팅이 쓰는 동안 클라이언트가 닫히지 않게 붙잡는다
         return client.chats.create(
             model=self._settings.chat_model,
