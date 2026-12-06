@@ -1,0 +1,54 @@
+# 삼성전자 동적 헤지 확정 설계 설정
+db_path: data/alt_hedge.db
+raw_dir: data/raw
+
+# 현물: FinanceDataReader 일봉
+spot_symbol: "005930"
+spot_start: "2022-01-01"
+
+# 주식선물: NH선물 API 국내_차트(일)
+futures_underlying: "삼성전자"
+futures_start: "2022-01-01"
+
+# 시장 기본 헤지: 학습기간 고정 목표변동성 + 전일 EWMA
+ewma_lambda: 0.94
+train_start: "2023-01-01"
+train_end: "2024-12-31"
+
+# GDELT GKG: 백필과 장전 수집에 동일한 뉴스 기준 적용
+gdelt_bigquery_project: ""  # GDELT_BIGQUERY_PROJECT 환경변수로 지정할 수 있다.
+gdelt_bigquery_max_bytes_billed: 1073741824  # 조회당 1 GiB
+gdelt_bigquery_max_attempts: 3
+gdelt_bigquery_retry_seconds: 900
+gdelt_end_offset_hours: 1
+gdelt_deadline: "08:00"
+gdelt_chunk_days: 7
+gdelt_catchup_days: 30  # 장전 수집 뒤 최근 N일의 빈 GKG 구간을 자동 백필 (0이면 끔)
+gdelt_backfill_start: "2021-12-01"
+gdelt_backfill_reverse: true
+gdelt_tone_threshold: 0.75
+pct_window: 252
+
+# 서버 시작 시 최근 N일 안에서 신호가 빠진 거래일의 데이터·신호를 복구
+recovery_max_days: 90
+
+# FOMC 성명서 수집 시작일 (2021년 마지막 FOMC 포함)
+fomc_start: "2021-12-01"
+
+# FOMC 참고 지표: LM 비율 증가분과 거래일 기준 반감기
+lm_version: "LM_2020"  # 2022년 이전 공개 사전. 헤지 계약 수에 미반영
+cb_cap: 0.02
+cb_half_life_days: 5
+
+shares_held: 1000
+contract_multiplier: 10
+rebalance_band: 0.10
+intraday_cap_ratio: 0.20  # 총 보유 주식 대비 장중 추가 헤지 상한
+roll_days_before_expiry: 2
+
+# 백테스트: 학습·검증 분리, 시가 체결, 편도 비용
+cost_rate: 0.0005
+backtest_start: "2023-01-01"
+backtest_end: "2026-11-30"
+backtest_valid_start: "2025-01-01"
+backtest_valid_end: "2026-11-30"

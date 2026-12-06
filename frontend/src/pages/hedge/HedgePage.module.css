@@ -1,0 +1,46 @@
+.page {
+  display: grid;
+  gap: 20px;
+}
+.pageHeading {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pageHeading p {
+  font-size: 13px;
+}
+.detail {
+  min-width: 0;
+}
+.detail :global([role="tablist"]) {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.state {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.error {
+  margin-bottom: 12px;
+  color: var(--danger);
+  font-size: 12px;
+}
+.toggle {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+.toggle button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.toggle button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}

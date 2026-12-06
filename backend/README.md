@@ -32,6 +32,8 @@ uv run uvicorn app.main:create_app --factory --reload
 - `STRATEGIES_DIR`, `RUNS_DIR`, `SWEEPS_DIR`, `REPORTS_DIR`, `MINUTE_CACHE_DIR`는 선택이다. 생략하면 `backend/strategies`, `backend/runs`, `backend/sweeps`, `backend/reports`, `backend/data/minute_cache`를 쓴다.
 - `NH_OVERSEAS_APP_KEY`, `NH_OVERSEAS_APP_SECRET`는 해외 API(`/trade/v1/overseas/*`)용 키다. 국내 키로는 해외 API가 `EGW016`(호출 권한 없음)으로 거절된다. 해외 전략을 쓸 때만 필요하다.
 - `NH_APP_KEY`, `NH_APP_SECRET`는 NH선물 API를 부를 때만 필요하다. `TRADING_ENV`가 고른 환경(모의 또는 실전)의 키를 넣는다. 없으면 서버는 시작하지만 NH를 부르는 순간 필요한 변수 이름을 알려 주는 오류가 난다.
+- 서버가 실행 중이면 삼성전자 동적 헤지 일별 작업(평일 07:00·18:00 KST)을 실행한다. 일정과 준비 사항은 [alt_hedge/README.md](alt_hedge/README.md#서버-스케줄러)에 있다. `ALT_HEDGE_SCHEDULER=false`로 끈다. 대시보드용 읽기 전용 API(`/api/hedge/*`)는 [alt_hedge/README.md](alt_hedge/README.md#api)에 있다.
+- `GDELT_BIGQUERY_PROJECT`는 장전 GDELT 조회에 쓸 BigQuery 프로젝트 ID다.
 - `.env`에는 비밀정보가 들어갈 수 있으므로 커밋하지 않는다.
 
 테스트는 다음 명령으로 실행한다.

@@ -4,6 +4,12 @@ from app.data import vix
 
 
 @pytest.fixture(autouse=True)
+def no_alt_hedge_scheduler(monkeypatch):
+    """테스트 서버가 alt_hedge 일별 작업(외부 수집)을 실행하지 않게 한다."""
+    monkeypatch.setenv("ALT_HEDGE_SCHEDULER", "false")
+
+
+@pytest.fixture(autouse=True)
 def no_fred(monkeypatch, tmp_path):
     """테스트가 FRED를 부르거나 개발자의 VIX 캐시를 읽고 쓰지 않게 한다. 받기는 실패로 처리한다."""
 

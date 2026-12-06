@@ -34,7 +34,9 @@ export function usePolling<T>(
     };
     if (lastKey.current !== key) {
       lastKey.current = key;
+      // 조회 조건이 바뀌면 이전 조건의 값과 오류를 지워 불러오는 중으로 보이게 한다.
       setData(null);
+      setError(null);
     }
     void run();
     return () => {
