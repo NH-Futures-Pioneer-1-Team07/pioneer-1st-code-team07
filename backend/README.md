@@ -50,6 +50,7 @@ uv run pytest
 | `strategy_base/` | 전략 인터페이스(`interface.py`), 입력·출력 형식(`models.py`), 전략 폴더 형식(`manifest.py`), 등록(`registry.py`), 공통 지표(`indicators.py`), 테스트 도우미(`testing.py`) |
 | `strategies/` | 전략 폴더. 폴더 하나가 전략 하나다 |
 | `strategies/_template/` | 새 전략을 만들 때 복사하는 템플릿. `_`로 시작하는 폴더는 등록하지 않는다 |
+| `app/chat/` | AI 챗봇. [AI 챗봇](#ai-챗봇) |
 | `app/nh/` | NH선물 API 호출. 공통(인증, 호출 제한)은 바로 아래, 국내 종목은 `domestic/`, 해외 종목은 `overseas/` |
 | `app/runners/` | 백테스트·모의매매 실행, 전략 입력 준비, 포지션·손익 계산, 계좌 정리 |
 | `app/data/` | VIX 일 종가 읽기·갱신. 데이터 파일은 `data/vixcls.csv` |
@@ -579,3 +580,22 @@ ZN 5분봉으로 확인했다(2026-11-10, 73일, 16,342봉). 분봉을 처음 �
 - 종목명은 NH 응답의 연속 공백을 하나로 줄인다(`삼성전자 F 202611 ( 10)`).
 - 분봉의 `time`은 봉이 시작한 시각이고 날짜를 가리지 않고 최근 `count`개를 돌려준다. 일봉의 `time`은 날짜(`YYYY-MM-DD`)다. 일봉의 `volume`은 그날 거래량이다.
 - 모의환경에서 확인한 값(2026-10-28): `A116B000`의 시세·호가·분봉(`1`, `5`)·일봉이 모두 조회된다. 호가는 장 마감 후에도 마지막 호가가 온다.
+
+## AI 챗봇
+
+Vertex AI의 Gemini가 도구를 골라 부른다. 인증은 애플리케이션 기본 사용자 인증 정보(`gcloud auth application-default login`)다.
+
+| API | 내용 |
+| --- | --- |
+| `POST /api/chat/messages` `{text}` | 답변 `{text, actions: [{id, summary}]}`. `actions`는 확인할 일 |
+| `POST /api/chat/actions/{id}` `{approve}` | 확인하면 실행, 아니면 버림. 결과 `{text}` |
+| `GET /api/chat/events?after=` | 알림 `{cursor, events: [{seq, time, text}]}`. `after`가 없으면 현재 위치만 |
+
+- 모델이 부를 수 있는 도구는 조회와 확인 문구 만들기뿐이다. 주문·전략 시작/종료·전체 청산은 확인 버튼을 눌러야 실행한다.
+- `TRADING_ENV=mock`이 아니면 실행하지 않는다.
+- 확인 문구는 5분 동안 유효하고 한 번만 처리한다. 주문 수량은 한 번에 10계약까지다.
+- 선물만 다룬다. 종목은 `docs/nh-api/symbol-master`의 마스터 파일에서 찾는다.
+- 체결 알림은 화면이 열린 뒤부터 모의계좌 주문 내역을 5초마다 조회해 만든다.
+- 대화와 알림은 메모리에만 있다. 서버를 다시 켜면 지워지고, 화면을 새로고침하면 화면의 대화만 지워진다.
+- 계좌 조회 결과(예탁금·보유·미체결)는 답을 만들기 위해 Vertex AI로 보낸다. 계좌번호와 키는 보내지 않는다.
+

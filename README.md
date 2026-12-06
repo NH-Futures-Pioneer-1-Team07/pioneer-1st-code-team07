@@ -183,8 +183,10 @@ pioneer-1st-code-team07/
 │   │   ├── main.py                   앱 생성, 라우터·서비스 연결
 │   │   ├── config.py                 환경변수 설정
 │   │   ├── data/vix.py               VIX 일 종가 읽기·갱신
+│   │   ├── chat/                     AI 챗봇 (Gemini 도구 호출, 확인 후 실행, 체결 알림, 종목 검색)
 │   │   ├── api/                      REST·WebSocket 엔드포인트
 │   │   │   ├── health.py             상태 확인
+│   │   │   ├── chat.py               AI 챗봇 메시지·확인·알림
 │   │   │   ├── strategies.py         전략 목록·파라미터
 │   │   │   ├── trading.py            모의매매 시작·종료·상태
 │   │   │   ├── backtests.py          백테스트 실행·가능 기간
@@ -290,9 +292,26 @@ pioneer-1st-code-team07/
 | `BACKTEST_FEE_RATE` | 선택 | 백테스트 수수료율. 기본 0.0085% |
 | `BACKTEST_SLIPPAGE_TICKS` | 선택 | 백테스트 슬리피지 틱 수. 기본 1 |
 
+- AI 챗봇은 `gcloud auth application-default login`으로 인증한다. API 키는 쓰지 않는다.
+- 챗봇의 `VERTEX_PROJECT`(기본: 인증 정보의 프로젝트), `VERTEX_LOCATION`(기본 `global`), `CHAT_MODEL`(기본 `gemini-3.5-flash`)은 선택이다.
 - `.env`는 커밋 금지.
 
 ## 주요 기능
+
+### AI 챗봇
+
+화면의 마지막 탭. 채팅창 하나가 채팅방 하나이며 NH 모의계좌만 쓴다. 상세는 [backend/README.md](backend/README.md#ai-챗봇) 참고.
+
+| 요청 예시 | 동작 |
+|---|---|
+| "삼성전자 선물 지금 얼마야?" | 선물 시세 조회 |
+| "내 계좌 알려줘" | 국내·해외 예탁금, 보유 종목, 미체결 조회 |
+| "ZN 1계약 시장가로 사줘" | 확인·취소 버튼을 보여주고 확인하면 주문 |
+| "지금 실행 중인 전략 있어?" | 전략 목록과 운용 상태 |
+| "코스피200 전략 시작해줘", "전략 종료해줘" | 확인 후 시작·종료 |
+| "보유 종목 전부 청산해줘" | 확인 후 국내·해외 전체 정리 |
+
+체결·주문 거부·전략 종료·청산 결과는 묻지 않아도 채팅창에 알린다.
 
 ### 모의매매
 
