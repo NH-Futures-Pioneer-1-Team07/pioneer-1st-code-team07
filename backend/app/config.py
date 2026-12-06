@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     backtest_slippage_ticks: int = Field(default=1, ge=0)
     alt_hedge_scheduler: bool = True
     gdelt_bigquery_project: str | None = None
+    # AI 챗봇(Vertex AI). 인증은 애플리케이션 기본 사용자 인증 정보를 쓴다.
+    vertex_project: str | None = None
+    vertex_location: str = "global"
+    chat_model: str = "gemini-3.5-flash"
 
 
 def load_settings() -> Settings:

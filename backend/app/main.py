@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from alt_hedge.config import load_config as load_alt_hedge_config
-from app.api import backtests, health, hedge, market, reports, runs, strategies, stream, sweeps, trading
+from app.api import backtests, chat, health, hedge, market, reports, runs, strategies, stream, sweeps, trading
+from app.chat.service import ChatService
 from app.config import Settings, load_settings
 from app.nh.domestic.market import MarketService
 from app.nh.hub import MarketHub
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         if scheduler is not None:
             await scheduler.stop()
+        app.state.chat.close()
         await app.state.hub.close()
 
     app = FastAPI(title="모의매매·백테스트 API", lifespan=lifespan)
@@ -47,6 +49,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.hub = MarketHub(settings)
     app.state.market = MarketService(settings)
     app.state.alt_hedge_cfg = load_alt_hedge_config()
+    app.state.chat = ChatService(
+        settings, app.state.registry, app.state.run_store, app.state.trading, app.state.market
+    )
     app.include_router(health.router)
     app.include_router(strategies.router)
     app.include_router(runs.router)
@@ -57,4 +62,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(market.router)
     app.include_router(stream.router)
     app.include_router(hedge.router)
+    app.include_router(chat.router)
     return app
