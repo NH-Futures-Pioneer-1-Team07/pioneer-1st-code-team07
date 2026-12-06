@@ -60,10 +60,13 @@ src/
 │   │   ├── ReportsPage.tsx
 │   │   ├── useReportsPage.ts
 │   │   └── components/
-│   └── hedge/
-│       ├── HedgePage.tsx
-│       ├── useHedgePage.ts
-│       └── components/
+│   ├── hedge/
+│   │   ├── HedgePage.tsx
+│   │   ├── useHedgePage.ts
+│   │   └── components/
+│   └── chat/
+│       ├── ChatPage.tsx
+│       └── useChatPage.ts
 ├── components/
 │   └── common/
 ├── data/
@@ -83,6 +86,7 @@ src/
 │   ├── backtest.ts
 │   ├── reports.ts
 │   ├── hedge.ts
+│   ├── chat.ts
 │   ├── polling.ts
 │   ├── marketStream.ts
 │   ├── runStream.ts
@@ -98,12 +102,14 @@ src/
 | `pages/trading` | 모의매매 페이지 |
 | `pages/backtest` | 백테스트 페이지 |
 | `pages/hedge` | 7주차 삼성전자 동적 헤지 신호·데이터 상태·백테스트 페이지 |
+| `pages/chat` | NH 모의계좌를 쓰는 AI 챗봇 페이지(채팅·작업 확인·체결 알림) |
 | `pages/*/components` | 해당 페이지에서만 사용하는 컴포넌트 |
 | `components/common` | 여러 페이지에서 공유하는 컴포넌트 |
 | `apis/client.ts` | 공통 Axios 설정과 오류 문구 |
 | `apis/trading.ts` | 전략·모의매매·시세·이력 API 호출 함수 |
 | `apis/backtest.ts` | 백테스트 실행·가능 기간·가정·실행 상세 API 호출 함수 |
 | `apis/hedge.ts` | 동적 헤지 개요·신호 이력·FOMC·작업 이력·백테스트 API(`/api/hedge/*`) 호출 함수 |
+| `apis/chat.ts` | 챗봇 메시지·작업 확인·알림 API(`/api/chat/*`) 호출 함수 |
 | `apis/polling.ts` | 주기적 조회 훅 |
 | `apis/marketStream.ts` | 실시간 시세 WebSocket 훅 |
 | `apis/runStream.ts` | 실행 이력 변경 WebSocket 훅 |

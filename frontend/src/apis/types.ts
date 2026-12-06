@@ -564,3 +564,21 @@ export interface HedgeJobRun {
   finished_at: string | null;
   message: string | null;
 }
+
+/** 챗봇이 실행 전에 사용자 확인을 받는 작업 */
+export interface ChatAction {
+  id: string;
+  summary: string;
+}
+
+export interface ChatReply {
+  text: string;
+  actions: ChatAction[];
+}
+
+/** 서버가 알려 주는 체결·청산 알림 */
+export interface ChatEvent {
+  seq: number;
+  time: string;
+  text: string;
+}
