@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { HedgeBacktest, HedgeJobRun, HedgeSignalRow } from "../apis/types.ts";
+import type { HedgeBacktest, HedgeJobRun, HedgeSignalRow, HedgeStrategyId } from "../apis/types.ts";
 import {
   compactWon,
   contractChange,
@@ -22,26 +22,26 @@ const row = (date: string, extra: Partial<HedgeSignalRow> = {}): HedgeSignalRow 
   spot_close_prev: 53500,
   sigma_prev: 0.4,
   sigma_target: 0.27,
-  h_mkt: 0.325,
+  h_base: 0.325,
   p_T: 0.9,
   p_V: 0.6,
-  h_gdelt: 0.36,
+  h_news: 0.36,
   h_cb: 0.5,
   cb_doc_date: "2026-10-28",
   cb_age: 5,
-  h_alt: 0.36,
+  h_add: 0.03,
   h: 0.36,
   N_target: 33,
   n_base: 33,
   n_intraday: 3,
   flags: [],
-  binding: "h_alt",
+  binding: "h_news",
   gdelt: { cnt: 10, nrm: 1000, tone: -1, lvr: -4.5, hours_present: 24, status: "ok" },
   ...extra,
 });
 
 test("플래그는 한글 이름으로, 모르는 코드는 그대로 보인다", () => {
-  assert.equal(flagLabel("gdelt_missing"), "GDELT 미수집(h_gdelt=0)");
+  assert.equal(flagLabel("gdelt_missing"), "GDELT 미수집(h_news=0)");
   assert.equal(flagLabel("band_hold"), "기본 헤지 밴드 유지");
   assert.equal(flagLabel("new_flag"), "new_flag");
 });
@@ -87,9 +87,9 @@ test("기준 설정·적용 구간은 보이는 행의 날짜로 자른다", () 
 test("GDELT 상태별 일수와 발동 일수를 센다", () => {
   const rows = [
     row("2026-12-01"),
-    row("2026-12-02", { gdelt: null, h_gdelt: 0 }),
-    row("2026-12-03", { gdelt: { cnt: 0, nrm: 1000, tone: null, lvr: -6.9, hours_present: 24, status: "zero" }, h_gdelt: 0 }),
-    row("2026-12-04", { gdelt: { cnt: null, nrm: null, tone: null, lvr: null, hours_present: 20, status: "missing" }, h_gdelt: null }),
+    row("2026-12-02", { gdelt: null, h_news: 0 }),
+    row("2026-12-03", { gdelt: { cnt: 0, nrm: 1000, tone: null, lvr: -6.9, hours_present: 24, status: "zero" }, h_news: 0 }),
+    row("2026-12-04", { gdelt: { cnt: null, nrm: null, tone: null, lvr: null, hours_present: 20, status: "missing" }, h_news: null }),
   ];
   assert.deepEqual(gdeltSummary(rows), { days: 4, missing: 2, zero: 1, active: 1 });
 });
@@ -114,15 +114,25 @@ test("작업 이력은 거래일별로 묶고 단계를 수집 순서로 정렬�
 });
 
 test("백테스트 지표는 기준 설정·적용·전체, 전략 목록 순서로 묶는다", () => {
-  const metric = (period: string, strategy: string) => ({ period, strategy }) as HedgeBacktest["metrics"][number];
+  const metric = (period: string, strategy: HedgeStrategyId) => ({ period, strategy }) as HedgeBacktest["metrics"][number];
   const backtest = {
-    strategies: [{ id: "strategy", label: "전략" }, { id: "no_hedge", label: "무헤지" }],
-    metrics: [metric("full", "no_hedge"), metric("train", "no_hedge"), metric("train", "strategy"), metric("validation", "strategy")],
+    strategies: [
+      { id: "strategy", label: "전략 h" },
+      { id: "no_hedge", label: "무헤지" },
+      { id: "h_base_only", label: "h_base 단독" },
+    ],
+    metrics: [
+      metric("full", "no_hedge"),
+      metric("train", "h_base_only"),
+      metric("train", "no_hedge"),
+      metric("train", "strategy"),
+      metric("validation", "strategy"),
+    ],
   } as HedgeBacktest;
   assert.deepEqual(
     metricsByPeriod(backtest).map((group) => [group.period, group.rows.map((item) => item.strategy)]),
     [
-      ["train", ["strategy", "no_hedge"]],
+      ["train", ["strategy", "no_hedge", "h_base_only"]],
       ["validation", ["strategy"]],
       ["full", ["no_hedge"]],
     ],

@@ -41,9 +41,9 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
   const bandHold = latest.flags.includes("band_hold");
   const intradayNote = `보유량의 ${pct(params.intraday_cap_ratio, 0)} 상한 · 당일 청산`;
   const components = [
-    { key: "h", label: "장중 총 헤지비율", note: "기본 계약 + 장중 추가 계약", value: latest.h },
-    { key: "h_mkt", label: "h_mkt", note: "기본 EWMA 목표비율", value: latest.h_mkt },
-    { key: "h_gdelt", label: "h_gdelt", note: "전일 대비 톤 급락", value: latest.h_gdelt },
+    { key: "h", label: "장중 총 헤지비율 h", note: "기본·추가 계약 합계의 현물 대비 비율", value: latest.h },
+    { key: "h_base", label: "h_base", note: "기본 EWMA 목표비율", value: latest.h_base },
+    { key: "h_news", label: "h_news", note: "전일 대비 톤 급락", value: latest.h_news },
   ];
 
   return (
@@ -71,11 +71,12 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
           <article className={`${styles.tile} ${styles.main}`}>
             <span>기본 이월 헤지</span>
             <strong>{latest.n_base == null ? "—" : `${latest.n_base}계약`}</strong>
-            <small>{change === null ? "h_mkt로 산출" : `직전 ${dotted(previous!.date)} 대비 ${signedInt(change)}계약`}</small>
+            <small>{change === null ? "h_base로 산출" : `직전 ${dotted(previous!.date)} 대비 ${signedInt(change)}계약`}</small>
           </article>
           <article className={`${styles.tile} ${styles.main}`}>
             <span>장중 추가 헤지</span>
             <strong>{latest.n_intraday}계약</strong>
+            <small>현물 대비 h_add {pct(latest.h_add)}</small>
             <small>{intradayNote}</small>
           </article>
           <div className={styles.components}>
@@ -94,7 +95,7 @@ export default function DecisionSummary({ overview, error }: { overview: HedgeOv
 
       {hasIntradaySignal && bandHold && (
         <p className={styles.note}>
-          마지막으로 적용한 h_mkt와의 차이가 밴드 {pct(params.rebalance_band, 0)}p 미만이라 기본 이월 계약 수를 유지합니다.
+          마지막으로 적용한 h_base와의 차이가 밴드 {pct(params.rebalance_band, 0)}p 미만이라 기본 이월 계약 수를 유지합니다.
         </p>
       )}
 

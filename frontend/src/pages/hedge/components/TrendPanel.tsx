@@ -5,9 +5,10 @@ import type { TimeSeries } from "./TimeChart";
 import styles from "./HedgeSection.module.css";
 
 const ratioSeries: TimeSeries<HedgeSignalRow>[] = [
-  { key: "h", name: "장중 총 헤지비율", color: "#ffb819", value: (row) => row.h, width: 2.2 },
-  { key: "h_mkt", name: "h_mkt (기본 목표)", color: "#5795ff", value: (row) => row.h_mkt },
-  { key: "h_gdelt", name: "h_gdelt (뉴스 경보)", color: "#ff6675", value: (row) => row.h_gdelt, dashed: true },
+  { key: "h", name: "h (장중 총 헤지비율)", color: "#ffb819", value: (row) => row.h, width: 2.2 },
+  { key: "h_base", name: "h_base (기본 목표)", color: "#5795ff", value: (row) => row.h_base },
+  { key: "h_news", name: "h_news (뉴스 경보)", color: "#ff6675", value: (row) => row.h_news, dashed: true },
+  { key: "h_add", name: "h_add (장중 추가 비율)", color: "#49c99b", value: (row) => row.h_add },
 ];
 
 const contractSeries: TimeSeries<HedgeSignalRow>[] = [
@@ -31,10 +32,10 @@ export default function TrendPanel({ rows, params }: { rows: HedgeSignalRow[]; p
         <header>
           <div>
             <h3>전략 h 장중 헤지비율</h3>
-            <p>장중 총 헤지비율은 기본 이월분과 장중 추가분을 합한 현물 대비 비율입니다.</p>
+            <p>h는 기본 이월 계약과 장중 추가 계약을 합한 현물 대비 비율입니다. h_add는 장중 추가분만 표시합니다.</p>
           </div>
         </header>
-        <TimeChart rows={currentRows} series={ratioSeries} label="장중 총 헤지비율과 기본·뉴스 신호 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={currentBands} />
+        <TimeChart rows={currentRows} series={ratioSeries} label="장중 총·추가 헤지비율과 기본·뉴스 신호 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={currentBands} />
       </section>
       <section className={styles.block}>
         <header>

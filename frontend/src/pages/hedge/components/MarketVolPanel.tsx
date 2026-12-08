@@ -10,9 +10,9 @@ const sigmaSeries: TimeSeries<HedgeSignalRow>[] = [
   { key: "sigma_target", name: "σ_target", color: "#ffb819", value: (row) => row.sigma_target, dashed: true },
 ];
 
-const hSeries: TimeSeries<HedgeSignalRow>[] = [{ key: "h_mkt", name: "h_mkt", color: "#5795ff", value: (row) => row.h_mkt, width: 1.8 }];
+const hSeries: TimeSeries<HedgeSignalRow>[] = [{ key: "h_base", name: "h_base", color: "#5795ff", value: (row) => row.h_base, width: 1.8 }];
 
-/** 가격 변동성 타게팅 h_mkt의 입력과 결과. */
+/** 가격 변동성 타게팅 h_base의 입력과 결과. */
 export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSignalRow[]; latest: HedgeSignalRow | null; params: HedgeParams }) {
   const bands = periodBands(rows, params);
   const ratio = latest?.sigma_prev && latest.sigma_target !== null ? latest.sigma_target / latest.sigma_prev : null;
@@ -21,7 +21,7 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
       <section className={styles.block}>
         <header>
           <div>
-            <h3>h_mkt 계산</h3>
+            <h3>h_base 계산</h3>
             <p>직전 거래일까지의 종가로 RiskMetrics EWMA 변동성을 구합니다. 기본 이월 계약에는 {pct(params.rebalance_band, 0)}p 밴드를 적용합니다.</p>
           </div>
         </header>
@@ -32,8 +32,8 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
           </code>
           <code>σ_target = √252 × stdev({params.train_start.slice(0, 4)}~{params.train_end.slice(0, 4)} 일수익률), 기준 설정 구간으로 고정</code>
           <code>
-            h_mkt = clip(1 − σ_target / σ, 0, 1)
-            {latest ? ` = clip(1 − ${fixed(latest.sigma_target)} / ${fixed(latest.sigma_prev)}, 0, 1) = ${fixed(latest.h_mkt)}` : ""}
+            h_base = clip(1 − σ_target / σ, 0, 1)
+            {latest ? ` = clip(1 − ${fixed(latest.sigma_target)} / ${fixed(latest.sigma_prev)}, 0, 1) = ${fixed(latest.h_base)}` : ""}
           </code>
         </div>
         {latest && (
@@ -49,9 +49,9 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
               <small>σ_target / σ = {fixed(ratio)}</small>
             </div>
             <div className={styles.stat}>
-              <span>h_mkt</span>
-              <strong className={styles.highlight}>{fixed(latest.h_mkt)}</strong>
-              <small>{latest.flags.includes("mkt_warmup") ? "변동성 예열 중이라 h_mkt 없음" : "σ가 목표보다 클수록 커집니다"}</small>
+              <span>h_base</span>
+              <strong className={styles.highlight}>{fixed(latest.h_base)}</strong>
+              <small>{latest.flags.includes("mkt_warmup") ? "변동성 예열 중이라 h_base 없음" : "σ가 목표보다 클수록 커집니다"}</small>
             </div>
             <div className={styles.stat}>
               <span>사용한 종가</span>
@@ -65,7 +65,7 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
         <header>
           <div>
             <h3>변동성 σ vs 목표변동성 σ_target</h3>
-            <p>σ가 σ_target 아래면 h_mkt = 0, 위로 벌어질수록 헤지비율이 커집니다.</p>
+            <p>σ가 σ_target 아래면 h_base = 0, 위로 벌어질수록 헤지비율이 커집니다.</p>
           </div>
         </header>
         <TimeChart rows={rows} series={sigmaSeries} label="EWMA 변동성과 목표변동성 추이" format={(value) => pct(value)} domain={[0, "auto"]} bands={bands} />
@@ -73,10 +73,10 @@ export default function MarketVolPanel({ rows, latest, params }: { rows: HedgeSi
       <section className={styles.block}>
         <header>
           <div>
-            <h3>h_mkt 추이</h3>
+            <h3>h_base 추이</h3>
           </div>
         </header>
-        <TimeChart rows={rows} series={hSeries} label="h_mkt 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={bands} height={200} />
+        <TimeChart rows={rows} series={hSeries} label="h_base 추이" format={(value) => fixed(value, 2)} domain={[0, 1]} bands={bands} height={200} />
       </section>
     </div>
   );

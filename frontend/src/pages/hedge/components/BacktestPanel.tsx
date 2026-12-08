@@ -9,13 +9,13 @@ import styles from "./HedgeSection.module.css";
 
 type EquityRow = ReturnType<typeof equityRows>[number];
 
-const STRATEGY_COLORS: Record<string, string> = { strategy: "#ffb819", no_hedge: "#9299a4", h_mkt_only: "#5795ff" };
+const STRATEGY_COLORS: Record<string, string> = { strategy: "#ffb819", no_hedge: "#9299a4", h_base_only: "#5795ff" };
 const SOURCES: { id: HedgePriceSource; label: string; note: string }[] = [
   { id: "futures", label: "선물 가격", note: "월물·연결선물 가격, 없는 구간은 현물 대용" },
   { id: "spot", label: "현물 대용", note: "전 구간 현물 가격으로 선물 손익 근사" },
 ];
 
-/** 세 전략(전략·무헤지·h_mkt 단독)의 일별 백테스트 자산 곡선과 기간별 지표. */
+/** 세 전략(전략·무헤지·h_base 단독)의 일별 백테스트 자산 곡선과 기간별 지표. */
 export default function BacktestPanel({
   data,
   error,
@@ -200,13 +200,13 @@ export default function BacktestPanel({
                       <th>거래일</th>
                       <th>신호 있는 날</th>
                       <th>{showIntraday ? "기본 헤지 목표 없음" : "N_target 없음"}</th>
-                      <th>h_gdelt 발동</th>
+                      <th>h_news 발동</th>
                       <th>발동 빈도</th>
                       <th>발동일 중 상승일</th>
                       <th>발동일 상승 비중</th>
                       <th>전체 상승일 비중</th>
                       {!showIntraday && <th>h_cb &gt; 0</th>}
-                      <th>{showIntraday ? "뉴스 신호 > 기본 목표" : "h_alt > h_mkt"}</th>
+                      <th title="뉴스 경보 신호 h_news가 밴드 적용 전 기본 목표 h_base보다 큰 거래일">h_news &gt; h_base</th>
                       {showIntraday && <th>장중 추가 체결일</th>}
                       {showIntraday && <th>장중 실제가 체결일</th>}
                     </tr>
@@ -218,13 +218,13 @@ export default function BacktestPanel({
                         <td>{count(row.days)}</td>
                         <td>{count(row.signal_days)}</td>
                         <td>{count(row.n_target_null_days)}</td>
-                        <td>{count(row.h_gdelt_pos_days)}</td>
-                        <td>{pct(row.h_gdelt_pos_freq)}</td>
-                        <td>{count(row.h_gdelt_pos_up_days)}</td>
-                        <td>{pct(row.h_gdelt_pos_up_share)}</td>
+                        <td>{count(row.h_news_pos_days)}</td>
+                        <td>{pct(row.h_news_pos_freq)}</td>
+                        <td>{count(row.h_news_pos_up_days)}</td>
+                        <td>{pct(row.h_news_pos_up_share)}</td>
                         <td>{pct(row.up_day_share)}</td>
                         {!showIntraday && <td>{count(row.h_cb_pos_days)}</td>}
-                        <td>{count(row.h_alt_gt_h_mkt_days)}</td>
+                        <td>{count(row.h_news_gt_h_base_days)}</td>
                         {showIntraday && <td>{count(row.intraday_trade_days)}</td>}
                         {showIntraday && <td>{count(row.intraday_real_trade_days)}</td>}
                       </tr>

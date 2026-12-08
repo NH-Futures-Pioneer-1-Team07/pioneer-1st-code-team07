@@ -10,7 +10,7 @@ const TABLE_ROWS = 60;
 const pctSeries: TimeSeries<HedgeSignalRow>[] = [
   { key: "p_T", name: "p_T (톤 급락 백분위)", color: "#ff6675", value: (row) => row.p_T },
   { key: "p_V", name: "p_V (기사 비중 백분위)", color: "#5795ff", value: (row) => row.p_V, dashed: true },
-  { key: "h_gdelt", name: "h_gdelt", color: "#ffb819", value: (row) => row.h_gdelt, width: 2.2 },
+  { key: "h_news", name: "h_news", color: "#ffb819", value: (row) => row.h_news, width: 2.2 },
 ];
 
 const volumeSeries: TimeSeries<HedgeSignalRow>[] = [
@@ -22,12 +22,12 @@ const toneSeries: TimeSeries<HedgeSignalRow>[] = [
   { key: "tone", name: "평균 톤", color: "#b78cff", value: (row) => row.gdelt?.tone },
 ];
 
-/** GDELT GKG 뉴스 지표 h_gdelt의 원천 집계와 백분위. */
+/** GDELT GKG 뉴스 지표 h_news의 원천 집계와 백분위. */
 export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignalRow[]; latest: HedgeSignalRow | null; params: HedgeParams }) {
   const bands = periodBands(rows, params);
   const currentRows = rows.filter((row) => row.n_intraday != null);
   const summary = gdeltSummary(rows);
-  const activeCount = currentRows.filter((row) => (row.h_gdelt ?? 0) > 0).length;
+  const activeCount = currentRows.filter((row) => (row.h_news ?? 0) > 0).length;
   const gate = params.gdelt_tone_threshold;
   const recent = rows.slice(-TABLE_ROWS).reverse();
   return (
@@ -35,7 +35,7 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
       <section className={styles.block}>
         <header>
           <div>
-            <h3>h_gdelt 계산</h3>
+            <h3>h_news 계산</h3>
             <p>
               BigQuery GKG에서 직전 거래일 07:00 KST부터 당일 07:00 KST 직전까지 웹 기사를 집계하고, 직전 {params.pct_window}거래일
               대비 백분위를 구합니다.
@@ -46,9 +46,9 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
           <code>−Δtone(T) = tone(T−1) − tone(T)</code>
           <code>p_T = pct_{params.pct_window}(−Δtone), p_V = pct_{params.pct_window}(lvr), lvr = log((cnt + 1) / nrm)</code>
           <code>
-            h_gdelt = (max(0, p_T − {gate}) / {(1 - gate).toFixed(2)}) × p_V
+            h_news = (max(0, p_T − {gate}) / {(1 - gate).toFixed(2)}) × p_V
             {latest?.n_intraday != null
-              ? ` = (max(0, ${fixed(latest.p_T)} − ${gate}) / ${(1 - gate).toFixed(2)}) × ${fixed(latest.p_V)} = ${fixed(latest.h_gdelt)}`
+              ? ` = (max(0, ${fixed(latest.p_T)} − ${gate}) / ${(1 - gate).toFixed(2)}) × ${fixed(latest.p_V)} = ${fixed(latest.h_news)}`
               : ""}
           </code>
         </div>
@@ -62,7 +62,7 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
             <strong className={styles.highlight}>{activeCount}일</strong>
           </div>
           <div className={styles.stat}>
-            <span>미수집 (h_gdelt = 0)</span>
+            <span>미수집 (h_news = 0)</span>
             <strong className={summary.missing > 0 ? styles.warn : ""}>{summary.missing}일</strong>
           </div>
           <div className={styles.stat}>
@@ -74,14 +74,14 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
       <section className={styles.block}>
         <header>
           <div>
-            <h3>톤 급락·기사량 백분위와 h_gdelt</h3>
+            <h3>톤 급락·기사량 백분위와 h_news</h3>
             <p>p_T가 {gate}를 넘으면 기사량 비중 p_V를 반영합니다. 전일이나 당일 톤이 비면 p_T는 0.5입니다.</p>
           </div>
         </header>
         <TimeChart
           rows={currentRows}
           series={pctSeries}
-          label="p_T, p_V, h_gdelt 추이"
+          label="p_T, p_V, h_news 추이"
           format={(value) => fixed(value, 2)}
           domain={[0, 1]}
           bands={periodBands(currentRows, params)}
@@ -141,7 +141,7 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
                   <th>lvr</th>
                   <th>p_T</th>
                   <th>p_V</th>
-                  <th>h_gdelt</th>
+                  <th>h_news</th>
                 </tr>
               </thead>
               <tbody>
@@ -157,7 +157,7 @@ export default function GdeltPanel({ rows, latest, params }: { rows: HedgeSignal
                     <td>{fixed(row.gdelt?.lvr, 2)}</td>
                     <td>{fixed(row.n_intraday == null ? null : row.p_T)}</td>
                     <td>{fixed(row.p_V)}</td>
-                    <td className={row.n_intraday != null && (row.h_gdelt ?? 0) > 0 ? styles.highlight : ""}>{fixed(row.n_intraday == null ? null : row.h_gdelt)}</td>
+                    <td className={row.n_intraday != null && (row.h_news ?? 0) > 0 ? styles.highlight : ""}>{fixed(row.n_intraday == null ? null : row.h_news)}</td>
                   </tr>
                 ))}
               </tbody>

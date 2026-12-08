@@ -435,20 +435,23 @@ export interface HedgeSignalRow {
   spot_close_prev: number | null;
   sigma_prev: number | null;
   sigma_target: number | null;
-  h_mkt: number | null;
+  /** 리밸런싱 밴드 적용 전 EWMA 기본 목표비율. */
+  h_base: number | null;
   p_T: number | null;
   p_V: number | null;
-  h_gdelt: number | null;
+  h_news: number | null;
   h_cb: number | null;
   cb_doc_date: string | null;
   cb_age: number | null;
-  h_alt: number | null;
+  /** 장중 추가 계약의 현물 보유량 대비 비율. */
+  h_add: number | null;
+  /** 기본 이월 계약과 장중 추가 계약을 합한 현물 보유량 대비 비율. */
   h: number | null;
   N_target: number | null;
   n_base?: number | null;
   n_intraday?: number | null;
   flags: string[];
-  binding: "h_mkt" | "h_alt" | "tie" | null;
+  binding: "h_base" | "h_news" | "tie" | null;
   gdelt: HedgeGdelt | null;
 }
 
@@ -487,7 +490,7 @@ export interface HedgeOverview {
   scheduler: { enabled: boolean; next_run: string | null; next_label: string | null };
 }
 
-export type HedgeStrategyId = "strategy" | "no_hedge" | "h_mkt_only";
+export type HedgeStrategyId = "strategy" | "no_hedge" | "h_base_only";
 export type HedgePeriodId = "train" | "validation" | "full";
 
 export interface HedgeBacktestMetric {
@@ -523,13 +526,13 @@ export interface HedgeSignalStats {
   days: number | null;
   signal_days: number | null;
   n_target_null_days: number | null;
-  h_gdelt_pos_days: number | null;
-  h_gdelt_pos_freq: number | null;
-  h_gdelt_pos_up_days: number | null;
-  h_gdelt_pos_up_share: number | null;
+  h_news_pos_days: number | null;
+  h_news_pos_freq: number | null;
+  h_news_pos_up_days: number | null;
+  h_news_pos_up_share: number | null;
   up_day_share: number | null;
   h_cb_pos_days: number | null;
-  h_alt_gt_h_mkt_days: number | null;
+  h_news_gt_h_base_days: number | null;
   intraday_trade_days?: number | null;
   intraday_real_trade_days?: number | null;
 }

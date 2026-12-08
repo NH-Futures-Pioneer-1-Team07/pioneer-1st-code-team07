@@ -12,8 +12,8 @@ import styles from "./HedgePage.module.css";
 
 const TABS: { id: HedgeTab; label: string }[] = [
   { id: "trend", label: "헤지비율 추이" },
-  { id: "mkt", label: "h_mkt 변동성" },
-  { id: "gdelt", label: "h_gdelt 뉴스" },
+  { id: "mkt", label: "h_base 변동성" },
+  { id: "gdelt", label: "h_news 뉴스" },
   { id: "backtest", label: "백테스트" },
 ];
 

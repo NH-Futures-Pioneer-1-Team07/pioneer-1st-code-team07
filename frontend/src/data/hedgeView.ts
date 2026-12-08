@@ -11,7 +11,7 @@ import { dash, formatNumber } from "./format.ts";
 /** 신호 `flags` 코드의 한글 이름. 모르는 코드는 원래 코드로 보인다. */
 const FLAG_LABELS: Record<string, string> = {
   gdelt_gkg: "GKG 사용",
-  gdelt_missing: "GDELT 미수집(h_gdelt=0)",
+  gdelt_missing: "GDELT 미수집(h_news=0)",
   gdelt_zero: "삼성전자 기사 0건",
   gdelt_na: "백분위 이력 부족",
   cb_score_missing: "FOMC 채점 없음",
@@ -99,7 +99,7 @@ export function periodBands(rows: { date: string }[], params: Pick<HedgeParams, 
   return bands;
 }
 
-/** 기간 안 GDELT 집계 상태별 일수와 h_gdelt 발동 일수. */
+/** 기간 안 GDELT 집계 상태별 일수와 h_news 발동 일수. */
 export function gdeltSummary(rows: HedgeSignalRow[]) {
   let missing = 0;
   let zero = 0;
@@ -109,7 +109,7 @@ export function gdeltSummary(rows: HedgeSignalRow[]) {
     const status = row.gdelt?.status ?? "missing";
     if (status === "missing") missing += 1;
     else if (status === "zero") zero += 1;
-    if ((row.h_gdelt ?? 0) > 0) active += 1;
+    if ((row.h_news ?? 0) > 0) active += 1;
   }
   return { days: rows.length, missing, zero, active };
 }
