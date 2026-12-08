@@ -24,7 +24,7 @@ const greeting: ChatMessage = {
   ].join("\n"),
 };
 
-export function useChatPage() {
+export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([greeting]);
   const [pending, setPending] = useState(0);
   const nextId = useRef(1);

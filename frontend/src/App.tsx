@@ -6,11 +6,11 @@ import TradingPage from "./pages/trading/TradingPage";
 import BacktestPage from "./pages/backtest/BacktestPage";
 import ReportsPage from "./pages/reports/ReportsPage";
 import HedgePage from "./pages/hedge/HedgePage";
-import ChatPage from "./pages/chat/ChatPage";
+import ChatWidget from "./pages/chat/ChatWidget";
 import styles from "./App.module.css";
 
 export default function App() {
-  const [page, setPage] = useState<"trading" | "backtest" | "reports" | "hedge" | "chat">("trading");
+  const [page, setPage] = useState<"trading" | "backtest" | "reports" | "hedge">("trading");
   const [market, setMarket] = useState<MarketStatus>({ session: null, stream: "connecting", failure: null });
 
   return (
@@ -63,9 +63,7 @@ export default function App() {
                   ? "NH 모의환경의 과거 시세로 계산합니다 · 실제 주문 없음"
                   : page === "reports"
                     ? "저장된 조합 탐색 결과로 쓴 검증 보고서입니다 · 모의 백테스트 비교이며 투자 판단의 근거가 아닙니다"
-                    : page === "hedge"
-                      ? "삼성전자 현물 1,000주 보유 기준 헤지 신호 · 주문은 전송하지 않습니다"
-                      : "AI 챗봇은 NH 모의계좌를 사용합니다 · 확인한 작업은 모의계좌에 반영됩니다"}
+                    : "삼성전자 현물 1,000주 보유 기준 헤지 신호 · 주문은 전송하지 않습니다"}
             </span>
           </div>
           <div hidden={page !== "trading"}>
@@ -79,9 +77,6 @@ export default function App() {
           </div>
           <div hidden={page !== "hedge"}>
             <HedgePage active={page === "hedge"} />
-          </div>
-          <div hidden={page !== "chat"}>
-            <ChatPage active={page === "chat"} />
           </div>
         </main>
       </div>
@@ -123,15 +118,6 @@ export default function App() {
             onClick={() => setPage("hedge")}
           >
             <Icon name="shield" size={22} />
-          </button>
-          <button
-            className={page === "chat" ? styles.activeNav : ""}
-            aria-current={page === "chat" ? "page" : undefined}
-            aria-label="AI 챗봇"
-            title="AI 챗봇"
-            onClick={() => setPage("chat")}
-          >
-            <Icon name="chat" size={22} />
           </button>
         </nav>
         <div className={styles.railFooter}>
@@ -179,15 +165,8 @@ export default function App() {
           <Icon name="shield" size={22} />
           <span>동적 헤지</span>
         </button>
-        <button
-          className={page === "chat" ? styles.activeNav : ""}
-          aria-current={page === "chat" ? "page" : undefined}
-          onClick={() => setPage("chat")}
-        >
-          <Icon name="chat" size={22} />
-          <span>AI 챗봇</span>
-        </button>
       </nav>
+      <ChatWidget />
     </div>
   );
 }

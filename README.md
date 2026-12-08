@@ -300,7 +300,7 @@ pioneer-1st-code-team07/
 
 ### AI 챗봇
 
-화면의 마지막 탭. 채팅창 하나가 채팅방 하나이며 NH 모의계좌만 쓴다. 상세는 [backend/README.md](backend/README.md#ai-챗봇) 참고.
+모든 페이지의 오른쪽 아래 **AI 챗봇** 버튼으로 채팅창을 펼치거나 접는다. 페이지를 바꾸거나 채팅창을 접어도 대화가 이어진다. 챗봇은 NH 모의계좌를 사용한다. 상세는 [backend/README.md](backend/README.md#ai-챗봇) 참고.
 
 | 요청 예시 | 동작 |
 |---|---|
