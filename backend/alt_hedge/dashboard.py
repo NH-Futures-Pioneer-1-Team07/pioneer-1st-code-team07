@@ -56,17 +56,17 @@ def _int(x: Any) -> int | None:
 # ---------------------------------------------------------------------------
 
 
-def binding(h_mkt: float | None, h_alt: float | None, h: float | None) -> str | None:
+def binding(h_base: float | None, h_news: float | None, h: float | None) -> str | None:
     """밴드·상한 적용 전 시장과 뉴스 원신호의 상대 크기."""
     if h is None:
         return None
-    if h_mkt is None:
-        return "h_alt"
-    if h_alt is None:
-        return "h_mkt"
-    if abs(h_mkt - h_alt) < TIE_EPS:
+    if h_base is None:
+        return "h_news"
+    if h_news is None:
+        return "h_base"
+    if abs(h_base - h_news) < TIE_EPS:
         return "tie"
-    return "h_mkt" if h_mkt > h_alt else "h_alt"
+    return "h_base" if h_base > h_news else "h_news"
 
 
 def _spot_closes(conn: sqlite3.Connection, start: str, end: str) -> dict[str, float]:
@@ -115,18 +115,18 @@ def signal_rows(
         row["spot_close"] = closes.get(d)
         prev = prev_of.get(d)
         row["spot_close_prev"] = closes.get(prev) if prev else None
-        for k in ("sigma_prev", "sigma_target", "h_mkt", "p_T", "p_V", "h_gdelt", "h_cb"):
+        for k in ("sigma_prev", "sigma_target", "h_base", "p_T", "p_V", "h_news", "h_cb"):
             row[k] = _num(rec[k])
         row["cb_doc_date"] = clean(rec["cb_doc_date"])
         row["cb_age"] = _int(rec["cb_age"])
-        row["h_alt"] = _num(rec["h_alt"])
+        row["h_add"] = _num(rec["h_add"])
         row["h"] = _num(rec["h"])
         row["N_target"] = _int(rec["N_target"])
         row["n_base"] = _int(rec["N_base"])
         row["n_intraday"] = _int(rec["N_intraday"])
         row["flags"] = pipeline._split_flags(clean(rec["flags"]))
-        has_comparable_signals = row["n_intraday"] is None or row["h_mkt"] is not None
-        row["binding"] = binding(row["h_mkt"], row["h_alt"], row["h"]) if has_comparable_signals else None
+        has_comparable_signals = row["n_intraday"] is None or row["h_base"] is not None
+        row["binding"] = binding(row["h_base"], row["h_news"], row["h"]) if has_comparable_signals else None
         row["gdelt"] = gd.get(d)
         rows.append(row)
     return rows

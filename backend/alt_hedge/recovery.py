@@ -14,7 +14,7 @@
   빠진 날이 없으면 외부 호출 없이 끝난다. 원천 데이터는 가장 이른 빠진 날부터 받는다.
 - 한 대상이 실패해도 다음 대상을 진행한다.
 - 복구로 만든 신호는 `job_runs`의 signals 메시지가 `recovery`로 시작한다.
-  오늘 신호는 08:00 전에 받은 GKG가 없으면 h_gdelt = 0(`gdelt_missing`)이고, 08:00 이후 만들면 `recovery late`로 남긴다.
+  오늘 신호는 08:00 전에 받은 GKG가 없으면 h_news = 0(`gdelt_missing`)이고, 08:00 이후 만들면 `recovery late`로 남긴다.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def _recover_signals(conn, cfg, todo: list[date], now: datetime, extras: dict[st
     """빠진 날을 날짜순으로 계산한다 (band_hold가 직전 적용값을 이어받도록).
 
     - 과거 거래일은 복구한 데이터로 사후 계산한다 (`recovery`).
-    - 오늘은 라이브 규칙(`jobs.step_signals`)을 따른다: 08:00 전에 받은 GKG가 없으면 h_gdelt = 0.
+    - 오늘은 라이브 규칙(`jobs.step_signals`)을 따른다: 08:00 전에 받은 GKG가 없으면 h_news = 0.
     - 과거 공백을 채웠는데 오늘 행이 이미 있으면, 08:00 전일 때만 band_hold 기준을 맞추려 오늘을 다시 계산한다.
     """
     today = now.date()

@@ -50,17 +50,17 @@ def put_fut(conn, code, expiry, rows):
 
 
 def put_sig(conn, rows):
-    """rows: (date, h_mkt, h_gdelt, h_alt, N_target)."""
+    """rows: (date, h_base, h_news, 이전 방식의 결합 신호, N_target)."""
     conn.executemany(
-        "INSERT INTO signals_daily (date, h_mkt, h_gdelt, h_cb, h_alt, h, N_target, flags) VALUES (?, ?, ?, 0, ?, ?, ?, '')",
-        [(d, hm, hg, ha, None if n is None else max(hm or 0, ha or 0), n) for d, hm, hg, ha, n in rows],
+        "INSERT INTO signals_daily (date, h_base, h_news, h_cb, h, N_target, flags) VALUES (?, ?, ?, 0, ?, ?, '')",
+        [(d, hm, hg, None if n is None else max(hm or 0, combined or 0), n) for d, hm, hg, combined, n in rows],
     )
 
 
 def put_intraday_sig(conn, rows):
-    """rows: (date, h_mkt, N_base, N_intraday)."""
+    """rows: (date, h_base, N_base, N_intraday)."""
     conn.executemany(
-        "INSERT INTO signals_daily (date, h_mkt, N_target, N_base, N_intraday, flags) "
+        "INSERT INTO signals_daily (date, h_base, N_target, N_base, N_intraday, flags) "
         "VALUES (?, ?, ?, ?, ?, 'gdelt_gkg')",
         [(d, hm, base, base, intraday) for d, hm, base, intraday in rows],
     )
@@ -139,7 +139,7 @@ def test_intraday_cost_roll_and_next_day_carry(conn, cost_rate):
     assert res["params"]["strategy_version"] == "current"
 
     roll = day(res, "strategy", dates[1])
-    market = day(res, "h_mkt_only", dates[1])
+    market = day(res, "h_base_only", dates[1])
     assert roll["roll"] and roll["expiry"] == APR
     assert roll["n_prev"] == roll["n_base"] == roll["n"] == market["n"] == 20
     assert roll["n_intraday"] == 20 and market["n_intraday"] == 0
@@ -154,7 +154,7 @@ def test_intraday_cost_roll_and_next_day_carry(conn, cost_rate):
     assert next_day["signal_hold"] and next_day["n_intraday"] == 0
     assert next_day["n_prev"] == next_day["n_base"] == 20
     assert next_day["fut_pnl_overnight"] == -20 * 10 * (209 - 207)
-    assert next_day["total_pnl"] == day(res, "h_mkt_only", dates[2])["total_pnl"]
+    assert next_day["total_pnl"] == day(res, "h_base_only", dates[2])["total_pnl"]
     metrics = res["metrics"].query("period == 'full' and strategy == 'strategy'").iloc[0]
     stats = res["signal_stats"].set_index("period").loc["full"]
     for row in (metrics, stats):
@@ -225,19 +225,19 @@ def test_null_n_target_and_missing_signal_hold_position(conn):
     put_sig(conn, [("2023-03-02", 0.4, 0, 0, 40), ("2023-03-03", None, 0, 0, None)])
     res = backtest.run_backtest(conn, CFG, "2023-03-02", "2023-03-06")
     for d in ("2023-03-03", "2023-03-06"):
-        for s in ("strategy", "h_mkt_only"):
+        for s in ("strategy", "h_base_only"):
             r = day(res, s, d)
             assert r["n"] == 40 and r["fills"] == 0 and r["cost"] == 0 and r["signal_hold"]
 
 
-def test_h_mkt_only_band(conn):
+def test_h_base_only_band(conn):
     dates = ["2023-03-02", "2023-03-03", "2023-03-06", "2023-03-07", "2023-03-08"]
     put_spot(conn, [(d, 100, 100) for d in ["2023-02-28"] + dates])
     h = [0.30, 0.35, 0.45, 0.50, 0.34]
-    # strategy N_target는 h_mkt 단독과 다르게 둔다(전략은 N_target 그대로 사용).
+    # strategy N_target는 h_base 단독과 다르게 둔다(전략은 N_target 그대로 사용).
     put_sig(conn, [(d, hm, 0.9, 0.9, 90) for d, hm in zip(dates, h)])
     res = backtest.run_backtest(conn, CFG, dates[0], dates[-1])
-    got = [int(day(res, "h_mkt_only", d)["n"]) for d in dates]
+    got = [int(day(res, "h_base_only", d)["n"]) for d in dates]
     assert got == [30, 30, 45, 45, 34]
     assert all(int(day(res, "strategy", d)["n"]) == 90 for d in dates)
 
@@ -248,8 +248,8 @@ def test_metrics_and_signal_stats(conn):
     put_sig(
         conn,
         [
-            ("2023-03-02", 0.1, 0.2, 0.2, 0),  # h_gdelt>0, 상승일, h_alt>h_mkt
-            ("2023-03-03", 0.1, 0.3, 0.3, 0),  # h_gdelt>0, 하락일
+            ("2023-03-02", 0.1, 0.2, 0.2, 0),  # h_news>0, 상승일, h_news>h_base
+            ("2023-03-03", 0.1, 0.3, 0.3, 0),  # h_news>0, 하락일
             ("2023-03-06", 0.5, 0.0, 0.0, 0),
             ("2023-03-07", 0.5, 0.0, 0.0, 0),
         ],
@@ -269,11 +269,11 @@ def test_metrics_and_signal_stats(conn):
     assert tr["days"] == 3 and va["days"] == 1
 
     st = res["signal_stats"].set_index("period")
-    assert st.loc["full", "h_gdelt_pos_days"] == 2
-    assert st.loc["full", "h_gdelt_pos_up_days"] == 1
-    assert st.loc["full", "h_alt_gt_h_mkt_days"] == 2
-    assert st.loc["validation", "h_gdelt_pos_days"] == 0
-    assert math.isnan(st.loc["validation", "h_gdelt_pos_up_share"])
+    assert st.loc["full", "h_news_pos_days"] == 2
+    assert st.loc["full", "h_news_pos_up_days"] == 1
+    assert st.loc["full", "h_news_gt_h_base_days"] == 2
+    assert st.loc["validation", "h_news_pos_days"] == 0
+    assert math.isnan(st.loc["validation", "h_news_pos_up_share"])
 
 
 def test_write_report(conn, tmp_path):

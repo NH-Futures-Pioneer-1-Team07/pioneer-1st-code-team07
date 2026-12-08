@@ -19,7 +19,7 @@ from alt_hedge.collect.gdelt import (
     iso_utc,
 )
 from alt_hedge.db import init_db
-from alt_hedge.signals import compute_h_gdelt
+from alt_hedge.signals import compute_h_news
 
 UTC = timezone.utc
 
@@ -81,7 +81,7 @@ def test_collect_for_trade_date_deadline(monkeypatch, cfg, enforce_deadline, exp
     assert captured["end"] == datetime(2026, 12, 2, 22, tzinfo=UTC)
 
 
-def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
+def test_interval_aggregation_and_daily_h_news(tmp_path: Path) -> None:
     # 가중 평균 톤 및 lvr 수식 확인
     m = aggregate_interval_metrics(
         [
@@ -112,14 +112,14 @@ def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
             {"date": "2026-12-02", "cnt": 30.0, "nrm": 10000.0, "tone": -5.0, "lvr": math.log(31.0 / 10000.0)},
         ]
     )
-    out = compute_h_gdelt(df, window=252)
+    out = compute_h_news(df, window=252)
     # 둘째 날은 tone 결측이며, 거래량은 직전 거래일보다 적다.
     assert out.loc[1, "p_T"] == 0.5
     assert out.loc[1, "p_V"] == 0.0
-    assert out.loc[1, "h_gdelt"] == 0.0
+    assert out.loc[1, "h_news"] == 0.0
     assert out.loc[2, "p_T"] == 0.5  # 직전 거래일의 tone 결측
     assert out.loc[2, "p_V"] == 1.0
-    assert out.loc[2, "h_gdelt"] == 0.0
+    assert out.loc[2, "h_news"] == 0.0
 
     # DB 기반 XKRX 구간 [E(T-1), E(T)) 경계 테스트 (시간봉은 시작 시각 라벨)
     # 2026-11-30(월)의 직전 거래일은 2026-11-27(금) → I(2026-11-30) = [2026-11-26 22:00Z, 2026-11-29 22:00Z) (72시간)
@@ -136,13 +136,13 @@ def test_interval_aggregation_and_daily_h_gdelt(tmp_path: Path) -> None:
     assert daily_df.loc[0, "nrm"] == 72 * 10000.0
     assert math.isclose(daily_df.loc[0, "tone"], (-1.0 * 10.0 + -4.0 * 20.0) / 30.0)
     assert list(daily_df.columns) == [
-        "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt", "tone_drop",
+        "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_news", "tone_drop",
     ]
     assert daily_df.loc[0, "hours_present"] == 72
     assert daily_df.loc[0, "status"] == "ok"
     assert daily_df.loc[0, ["p_V", "tone_drop"]].isna().all()
     assert daily_df.loc[0, "p_T"] == 0.5
-    assert daily_df.loc[0, "h_gdelt"] == 0.0
+    assert daily_df.loc[0, "h_news"] == 0.0
     conn.close()
 
 
@@ -166,20 +166,20 @@ def test_daily_metrics_zero_articles_vs_not_collected(tmp_path: Path) -> None:
         assert pd.isna(zero["tone"])
         assert zero["p_T"] == 0.5
         assert zero["p_V"] == 0.0
-        assert zero["h_gdelt"] == 0.0
+        assert zero["h_news"] == 0.0
 
-        # 원천 공백 시간이 있는 날: 시간봉이 있어도 지표는 NaN, h_gdelt = 0
+        # 원천 공백 시간이 있는 날: 시간봉이 있어도 지표는 NaN, h_news = 0
         partial = daily.loc["2026-12-02"]
         assert partial["hours_present"] == 23
         assert partial[["cnt", "nrm", "tone", "lvr", "p_V"]].isna().all()
         assert partial["p_T"] == 0.5
-        assert partial["h_gdelt"] == 0.0
+        assert partial["h_news"] == 0.0
 
         # 시간봉이 전혀 없는 날
         missing = daily.loc["2026-12-03"]
         assert missing["hours_present"] == 0
         assert missing[["cnt", "nrm", "tone", "lvr", "p_V"]].isna().all()
-        assert missing["h_gdelt"] == 0.0
+        assert missing["h_news"] == 0.0
     finally:
         conn.close()
 
@@ -198,7 +198,7 @@ def test_daily_metrics_missing_excluded_from_history(tmp_path: Path) -> None:
         # 공백일 기사량은 이력에서 제외한다. 톤 변화는 전일 결측으로 비활성화한다.
         assert daily.loc["2026-12-02", "p_V"] == 1.0
         assert daily.loc["2026-12-02", "p_T"] == 0.5
-        assert daily.loc["2026-12-02", "h_gdelt"] == 0.0
+        assert daily.loc["2026-12-02", "h_news"] == 0.0
     finally:
         conn.close()
 
@@ -225,7 +225,7 @@ def test_daily_metrics_window_and_tone_threshold(tmp_path, window, threshold, ex
             "2026-12-02T21:00:00Z": (40, -8.0),
         })
         daily = compute_daily_gdelt_metrics(conn, "2026-11-30", "2026-12-03", pct_window=window, tone_threshold=threshold)
-        assert daily.loc[3, "h_gdelt"] == pytest.approx(expected)
+        assert daily.loc[3, "h_news"] == pytest.approx(expected)
     finally:
         conn.close()
 

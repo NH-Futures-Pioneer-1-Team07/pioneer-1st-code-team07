@@ -29,7 +29,7 @@ def rolling_pct_prior(series: pd.Series, window: int = 252) -> pd.Series:
     return pd.Series(out, index=series.index, dtype=float)
 
 
-def compute_h_mkt(
+def compute_h_base(
     close_series: pd.Series,
     train_start: str = "2023-01-01",
     train_end: str = "2024-12-31",
@@ -37,7 +37,7 @@ def compute_h_mkt(
 ) -> pd.DataFrame:
     """날짜순 종가에서 전일 EWMA 변동성과 학습기간 고정 목표로 시장 헤지를 계산한다.
 
-    반환 열은 sigma_prev, sigma_target, h_mkt이다. 목표는 학습기간에 속하는
+    반환 열은 sigma_prev, sigma_target, h_base이다. 목표는 학습기간에 속하는
     로그수익률의 표본 표준편차(ddof=1)를 연율화한다. 입력 인덱스는 보존한다.
     """
     if not 0 <= ewma_lambda < 1:
@@ -51,14 +51,14 @@ def compute_h_mkt(
     sigma_prev = np.sqrt(252 * variance.shift(1))
     train_mask = (dates >= pd.Timestamp(train_start)) & (dates <= pd.Timestamp(train_end))
     sigma_target = math.sqrt(252) * returns.loc[train_mask].std(ddof=1)
-    h_mkt = (1 - sigma_target / sigma_prev).clip(0, 1)
+    h_base = (1 - sigma_target / sigma_prev).clip(0, 1)
     return pd.DataFrame(
-        {"sigma_prev": sigma_prev, "sigma_target": sigma_target, "h_mkt": h_mkt},
+        {"sigma_prev": sigma_prev, "sigma_target": sigma_target, "h_base": h_base},
         index=close_series.index,
     )
 
 
-def compute_h_gdelt(
+def compute_h_news(
     df: pd.DataFrame,
     window: int = 252,
     tone_threshold: float = 0.75,
@@ -72,7 +72,7 @@ def compute_h_gdelt(
     result["p_T"] = rolling_pct_prior(tone_drop, window).where(tone_drop.notna(), 0.5)
     result["p_V"] = rolling_pct_prior(result["lvr"].astype(float), window)
     gate = (result["p_T"] - tone_threshold).clip(lower=0) / (1 - tone_threshold)
-    result["h_gdelt"] = (gate * result["p_V"]).where(tone_drop.notna(), 0.0)
+    result["h_news"] = (gate * result["p_V"]).where(tone_drop.notna(), 0.0)
     return result
 
 

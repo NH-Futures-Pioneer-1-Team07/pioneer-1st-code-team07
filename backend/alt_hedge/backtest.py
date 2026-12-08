@@ -6,7 +6,7 @@
 |---|---|
 | strategy | 기본 이월 `N_base`와 당일 청산 `N_intraday` |
 | no_hedge | 0 (현물만 보유) |
-| h_mkt_only | 전략과 동일한 `N_base` |
+| h_base_only | 전략과 동일한 `N_base` |
 
 체결·손익 규칙:
 
@@ -53,11 +53,11 @@ from alt_hedge.db import has_intraday_columns, init_db
 
 logger = logging.getLogger(__name__)
 
-STRATEGIES = ("strategy", "no_hedge", "h_mkt_only")
+STRATEGIES = ("strategy", "no_hedge", "h_base_only")
 STRATEGY_LABELS = {
     "strategy": "전략 h (기본 + 장중 추가)",
     "no_hedge": "무헤지 (현물만)",
-    "h_mkt_only": "h_mkt 단독",
+    "h_base_only": "h_base 단독",
 }
 PRICE_SOURCES = ("futures", "spot")
 DEFAULT_PERIODS = {
@@ -158,17 +158,17 @@ def _load_futures(conn: sqlite3.Connection, start: str, end: str) -> dict[tuple[
 def _load_signals(conn: sqlite3.Connection, start: str, end: str) -> dict[str, dict[str, Any]]:
     intraday_columns = "N_base, N_intraday" if has_intraday_columns(conn) else "NULL, NULL"
     rows = conn.execute(
-        f"SELECT date, h_mkt, h_gdelt, h_cb, h_alt, h, N_target, flags, {intraday_columns} FROM signals_daily "
+        f"SELECT date, h_base, h_news, h_cb, h_add, h, N_target, flags, {intraday_columns} FROM signals_daily "
         "WHERE date >= ? AND date <= ? ORDER BY date",
         (start, end),
     ).fetchall()
     out = {}
     for r in rows:
         out[str(r[0])[:10]] = {
-            "h_mkt": _num(r[1]),
-            "h_gdelt": _num(r[2]),
+            "h_base": _num(r[1]),
+            "h_news": _num(r[2]),
             "h_cb": _num(r[3]),
-            "h_alt": _num(r[4]),
+            "h_add": _num(r[4]),
             "h": _num(r[5]),
             "N_target": None if r[6] is None else int(r[6]),
             "flags": r[7] or "",
@@ -211,18 +211,18 @@ def target_paths(
             mkt.append(n_base)
             continue
         strat.append(None if s is None else s["N_target"])
-        if s is None or s["N_target"] is None or s["h_mkt"] is None:
+        if s is None or s["N_target"] is None or s["h_base"] is None:
             # 신호 없음·spot_missing·mkt_warmup: 리밸런싱하지 않는다.
             mkt.append(None)
             continue
-        h = s["h_mkt"]
+        h = s["h_base"]
         if state is not None and abs(h - state[0]) < band:
             mkt.append(state[1])
         else:
             n = _round_contracts(h, shares, mult)
             state = (h, n)
             mkt.append(n)
-    return {"strategy": strat, "no_hedge": [0] * len(dates), "h_mkt_only": mkt}
+    return {"strategy": strat, "no_hedge": [0] * len(dates), "h_base_only": mkt}
 
 
 # ---------------------------------------------------------------------------
@@ -463,7 +463,7 @@ def run_backtest(
         ignore_index=True,
     )
 
-    signal_cols = ("h_mkt", "h_gdelt", "h_cb", "h_alt", "h", "N_target", "N_base", "N_intraday", "flags")
+    signal_cols = ("h_base", "h_news", "h_cb", "h_add", "h", "N_target", "N_base", "N_intraday", "flags")
     sig_df = pd.DataFrame(
         [
             {
@@ -560,24 +560,23 @@ def compute_metrics(sub: pd.DataFrame) -> dict[str, Any]:
 
 def signal_stats(ss: pd.DataFrame) -> dict[str, Any]:
     """뉴스 발동과 장중 추가 체결을 구분한다."""
-    h_gdelt = pd.to_numeric(ss["h_gdelt"], errors="coerce")
-    h_alt = pd.to_numeric(ss["h_alt"], errors="coerce")
-    h_mkt = pd.to_numeric(ss["h_mkt"], errors="coerce")
+    h_news = pd.to_numeric(ss["h_news"], errors="coerce")
+    h_base = pd.to_numeric(ss["h_base"], errors="coerce")
     up = ss["spot_ret"] > 0
-    gd_on = h_gdelt > 0
+    gd_on = h_news > 0
     n_on = int(gd_on.sum())
     n_on_up = int((gd_on & up).sum())
     return {
         "days": int(len(ss)),
         "signal_days": int((~ss["signal_missing"]).sum()),
         "n_target_null_days": int(ss["N_target"].isna().sum()),
-        "h_gdelt_pos_days": n_on,
-        "h_gdelt_pos_freq": n_on / len(ss) if len(ss) else math.nan,
-        "h_gdelt_pos_up_days": n_on_up,
-        "h_gdelt_pos_up_share": n_on_up / n_on if n_on else math.nan,
+        "h_news_pos_days": n_on,
+        "h_news_pos_freq": n_on / len(ss) if len(ss) else math.nan,
+        "h_news_pos_up_days": n_on_up,
+        "h_news_pos_up_share": n_on_up / n_on if n_on else math.nan,
         "up_day_share": float(up.mean()),
         "h_cb_pos_days": int((pd.to_numeric(ss["h_cb"], errors="coerce") > 0).sum()),
-        "h_alt_gt_h_mkt_days": int((h_alt > h_mkt).sum()),
+        "h_news_gt_h_base_days": int((h_news > h_base).sum()),
         "intraday_trade_days": int(ss["intraday_traded"].sum()),
         "intraday_real_trade_days": int(ss["intraday_real_traded"].sum()),
     }
@@ -670,15 +669,15 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
         "",
         "## 신호 점검",
         "",
-        "| 기간 | 거래일 | 신호 있는 날 | 이월 목표 없음 | 뉴스 신호일 | 빈도 | 신호일 중 현물 상승일 | 상승일 비중 | 전체 상승일 비중 | FOMC 참고 경보일 | h_alt>h_mkt 일수 | 장중 추가일 | 실제 선물가 추가일 |",
+        "| 기간 | 거래일 | 신호 있는 날 | 이월 목표 없음 | 뉴스 신호일 | 빈도 | 신호일 중 현물 상승일 | 상승일 비중 | 전체 상승일 비중 | FOMC 참고 경보일 | h_news>h_base 일수 | 장중 추가일 | 실제 선물가 추가일 |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in st.to_dict("records"):
         lines.append(
             f"| {PERIOD_LABELS.get(r['period'], r['period'])} | {r['days']} | {r['signal_days']} | {r['n_target_null_days']} | "
-            f"{r['h_gdelt_pos_days']} | {_pct(r['h_gdelt_pos_freq'], 1)} | {r['h_gdelt_pos_up_days']} | "
-            f"{_pct(r['h_gdelt_pos_up_share'], 1)} | {_pct(r['up_day_share'], 1)} | {r['h_cb_pos_days']} | "
-            f"{r['h_alt_gt_h_mkt_days']} | {r['intraday_trade_days']} | {r['intraday_real_trade_days']} |"
+            f"{r['h_news_pos_days']} | {_pct(r['h_news_pos_freq'], 1)} | {r['h_news_pos_up_days']} | "
+            f"{_pct(r['h_news_pos_up_share'], 1)} | {_pct(r['up_day_share'], 1)} | {r['h_cb_pos_days']} | "
+            f"{r['h_news_gt_h_base_days']} | {r['intraday_trade_days']} | {r['intraday_real_trade_days']} |"
         )
 
     lines += [
@@ -695,11 +694,11 @@ def write_report(results: dict[str, Any], out_dir: str | Path) -> Path:
         "| 선물 가격 | 같은 만기 월물 행 → 같은 만기 연결선물 행 → 현물 시가·종가 대용(베이시스 무시) |",
         "| 대용 규칙 | 손익 구간 두 가격 중 하나라도 선물 가격이 없으면 그 구간 전체를 현물로 계산, 월물 간 수익률 미계산 |",
         "| 신호 결측 | 이월 목표 결측이면 직전 기본 포지션 유지. 장중 추가 수량은 0 |",
-        "| h_mkt 단독 | 전략 h의 `N_base`로 동일한 기본 포지션을 적용. `N_target`은 기본 목표의 호환 필드 |",
+        "| h_base 단독 | 전략 h의 `N_base`로 동일한 기본 포지션을 적용. `N_target`은 기본 목표의 호환 필드 |",
         "| 뉴스 및 FOMC | 전일 대비 톤 급락과 기사량으로 장중 추가를 결정. FOMC는 참고 지표 |",
         "| 일수익률 | 당일 손익 / 전일 자산, 연율 변동성 = 표준편차 × √252 |",
         "| 기간 지표 | 전체 구간 한 번 실행 후 기간별로 잘라 계산 (기간 시작 자산 = 직전일 자산) |",
-        "| 오경보 점검 | h_gdelt>0인 날 중 현물 종가 상승(종가_T > 종가_T-1) 비중 |",
+        "| 오경보 점검 | h_news>0인 날 중 현물 종가 상승(종가_T > 종가_T-1) 비중 |",
         "",
     ]
     path = out / "report.md"

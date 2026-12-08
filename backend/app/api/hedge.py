@@ -1,6 +1,6 @@
 """7주차 삼성전자 동적 헤지 대시보드 (읽기 전용).
 
-`alt_hedge` SQLite를 요청마다 새로 열어 읽고 닫는다. 외부 API를 부르거나 데이터를 쓰지 않는다.
+`alt_hedge` SQLite를 요청마다 열어 읽는다. 이전 스키마가 있으면 조회 전에 변환한다.
 """
 
 import os
@@ -14,11 +14,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from alt_hedge import dashboard
-from alt_hedge.db import connect, init_db
+from alt_hedge.db import connect, has_current_signal_schema, init_db
 
 router = APIRouter(prefix="/api/hedge")
 
-_schema_ready: set[str] = set()
 _backtest_cache: dict[str, tuple[tuple, dict[str, Any]]] = {}  # price_source → (키, 결과)
 _lock = threading.Lock()
 
@@ -30,13 +29,12 @@ def _cfg(request: Request) -> dict[str, Any]:
 @contextmanager
 def _conn(cfg: dict[str, Any]) -> Iterator[sqlite3.Connection]:
     path = str(cfg["db_path"])
-    with _lock:
-        if path not in _schema_ready:
-            # 처음 한 번만 표가 없을 때 만든다 (서버 스케줄러·CLI와 같은 스키마).
-            init_db(path).close()
-            _schema_ready.add(path)
     conn = connect(path)
     try:
+        if not has_current_signal_schema(conn):
+            conn.close()
+            with _lock:
+                conn = init_db(path)
         yield conn
     finally:
         conn.close()
@@ -94,7 +92,7 @@ def jobs(request: Request, limit: int = Query(60, ge=1, le=1000)) -> dict[str, A
 
 @router.get("/backtest")
 def backtest(request: Request, price_source: Literal["futures", "spot"] = "futures") -> dict[str, Any]:
-    """전략·무헤지·h_mkt 단독 백테스트. 신호·가격이 없으면 400."""
+    """전략·무헤지·h_base 단독 백테스트. 신호·가격이 없으면 400."""
     cfg = _cfg(request)
     with _conn(cfg) as conn:
         count, last = conn.execute("SELECT count(*), max(date) FROM signals_daily").fetchone()

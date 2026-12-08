@@ -6,10 +6,11 @@
 
 ## 전략 h (기본 + 장중 추가)
 
-- `N_base`는 2023~2024년 고정 목표변동성, 전일 EWMA(0.94), 시장 헤지비율의 0.10 밴드로 계산한다. 기본 계약만 다음 거래일로 이월한다.
-- `h_gdelt`는 전 거래일 대비 톤 급락 `-Δtone`의 직전 252거래일 백분위에 Q3(0.75) 게이트를 적용하고, 기사량 비중 백분위 `p_V`를 곱한다. `h_alt = h_gdelt`이고 FOMC LM의 `h_cb`는 참고 지표다.
-- `N_intraday`는 밴드 적용 전 시장 계약 수와 시장·뉴스 중 큰 신호의 계약 수 차이에서 구한다. 총 보유량의 20%와 남은 미헤지 수량이 상한이며 1계약부터 집행한다. 시가 매도와 종가 청산 양쪽에 편도 비용을 계산한다.
-- 기존 DB에 `N_base`, `N_intraday` 열을 자동 추가한다. 공식 백테스트 전에는 해당 기간의 현행 신호를 저장한다. 현행 `N_target`은 호환용 `N_base` 별칭이다.
+- `h_base`는 2023~2024년 고정 목표변동성과 전일 EWMA(0.94)로 계산한 기본 목표비율이다. 0.10 밴드를 적용한 기본 계약 수 `N_base`를 다음 거래일로 이월한다.
+- `h_news`는 전 거래일 대비 톤 급락 `-Δtone`의 직전 252거래일 백분위에 Q3(0.75) 게이트를 적용하고, 기사량 비중 백분위 `p_V`를 곱한 뉴스 경보다. FOMC LM의 `h_cb`는 참고 지표다.
+- 반올림 전 뉴스 추가 목표비율은 `min(intraday_cap_ratio, max(0, h_news - h_base))`다. 실제 `N_intraday`는 밴드 적용 전 기본 신호와 기본·뉴스 중 큰 신호를 각각 계약 수로 반올림한 뒤 양의 차이로 구한다. 총 보유량의 20%와 남은 미헤지 수량이 상한이며 1계약부터 집행한다. 시가 매도와 종가 청산 양쪽에 편도 비용을 계산한다.
+- `h_add`는 `N_intraday × 승수 ÷ 보유 주식 수`이고, `h`는 `(N_base + N_intraday) × 승수 ÷ 보유 주식 수`다. 기본 헤지 비교군의 ID는 `h_base_only`다.
+- 기존 DB를 처음 열 때 신호 열 이름을 자동 이전한다. 저장된 장중 계약 수를 기준으로 `h_add`를 복원한다. 공식 백테스트 전에는 해당 기간의 현행 신호를 저장한다. 현행 `N_target`은 호환용 `N_base` 별칭이다.
 
 ## 패키지 구성
 
@@ -21,7 +22,7 @@
 | `collect/fomc.py` | FOMC 성명서 수집·LM 채점 → `fomc_docs`, `fomc_lm_scores` | `python -m alt_hedge.collect.fomc` |
 | `collect/lm_dict.py` | LM Master Dictionary 버전별 적재 → `lm_versions`, `lm_words` | `python -m alt_hedge.collect.lm_dict` |
 | `collect/gdelt.py` | GDELT GKG 수집·일 지표 → `gdelt_gkg_hourly` | `python -m alt_hedge.collect.gdelt` |
-| `signals.py` | h_mkt, 톤 급락 기반 h_gdelt, 참고용 h_cb 계산식 | - |
+| `signals.py` | 기본 목표비율 `h_base`, 뉴스 경보 `h_news`, 참고용 `h_cb` 계산식 | - |
 | `pipeline.py` | 거래일별 신호 계산 → `signals_daily` | `python -m alt_hedge.pipeline run --start --end` |
 | `backtest` | 신호 기반 백테스트 | `python -m alt_hedge.backtest run [--start] [--end] [--price-source futures\|spot] [--out DIR]` |
 | `jobs.py` | 거래일 T 일별 작업 단계 실행 → `job_runs` | `python -m alt_hedge.cli daily` |
@@ -118,7 +119,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | spot | 직전 거래일까지 현물 일봉 수집, T-1 종가 확인 | signals에 `spot_missing`, 신호 없음 |
 | futures | 직전 거래일 월물·연결선물 일봉 수집 | 신호에 영향 없음 |
 | fomc | 새 성명서 수집·`lm_version` 채점 | 이전 성명서로 참고용 h_cb 계산 |
-| gdelt | `[E(T-1), E(T))`의 GKG를 조회하고 마지막 시간봉의 배치 4개를 확인, 08:00 KST 마감. 이어서 최근 `gdelt_catchup_days`(30)일의 빈 구간을 백필 | signals에 `gdelt_missing`, h_gdelt = 0 (백필 실패는 단계 결과에 영향 없음) |
+| gdelt | `[E(T-1), E(T))`의 GKG를 조회하고 마지막 시간봉의 배치 4개를 확인, 08:00 KST 마감. 이어서 최근 `gdelt_catchup_days`(30)일의 빈 구간을 백필 | signals에 `gdelt_missing`, `h_news = 0` (백필 실패는 단계 결과에 영향 없음) |
 | signals | `pipeline.run(T, T)` | - |
 
 | 옵션 | 동작 |
@@ -159,7 +160,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | futures | 같은 범위에서 보유 월물 일봉이 없는 거래일 | NH 조회. 현물 대용 없이 선물 가격으로 채운다. NH가 돌려주지 않는 날은 결과에 `unavailable`로 남는다 |
 | fomc | 마지막 성명서 이후 | 새 성명서 수집·채점 |
 | gdelt | 가장 이른 빠진 날 30일 전 ~ 07:00 컷오프가 지난 마지막 거래일 | BigQuery 백필, 이미 있는 7일 구간은 건너뜀 |
-| signals | 07:00 컷오프가 지난 마지막 거래일까지의 빠진 날 (`spot_missing` 보류 행 포함) | 과거는 날짜순 사후 계산(`recovery`). 오늘은 라이브 규칙을 따라 08:00 전에 받은 GKG가 없으면 h_gdelt = 0이며, 08:00 이후 만들면 `recovery late` |
+| signals | 07:00 컷오프가 지난 마지막 거래일까지의 빠진 날 (`spot_missing` 보류 행 포함) | 과거는 날짜순 사후 계산(`recovery`). 오늘은 라이브 규칙을 따라 08:00 전에 받은 GKG가 없으면 `h_news = 0`이며, 08:00 이후 만들면 `recovery late` |
 
 - 과거 날짜의 복구 신호는 수집을 마친 뒤의 데이터로 계산한 사후 값이다.
 - 장전 작업이 오늘 행을 먼저 쓴 뒤 과거 공백을 채우면, 08:00 전일 때만 band_hold 기준을 맞추려 오늘 신호를 다시 계산한다. 08:00 이후에는 오늘 결정을 유지한다.
@@ -172,7 +173,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 
 ## API
 
-백엔드 서버가 `app/api/hedge.py`로 대시보드용 읽기 전용 API를 연다. 요청마다 `config.yaml`의 `db_path`를 열어 읽고 닫으며 외부 API를 부르거나 데이터를 쓰지 않는다. 결측 숫자는 `null`, 날짜는 `YYYY-MM-DD`(KST 거래일)다.
+백엔드 서버가 `app/api/hedge.py`로 대시보드용 API를 연다. 처음 접속할 때 `init_db`가 스키마를 준비하고 이전 스키마를 마이그레이션한다. 이후 요청마다 `config.yaml`의 `db_path`를 열어 읽고 닫는다. 결측 숫자는 `null`, 날짜는 `YYYY-MM-DD`(KST 거래일)다.
 
 | 요청 | 내용 |
 |---|---|
@@ -187,16 +188,17 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | 필드 | 내용 |
 |---|---|
 | `spot_close` | 그 거래일 현물 종가 (아직 없으면 `null`) |
-| `spot_close_prev` | 직전 KRX 거래일 현물 종가 (h_mkt 계산 기준) |
+| `spot_close_prev` | 직전 KRX 거래일 현물 종가 (`h_base` 계산 기준) |
 | `flags` | 쉼표 구분 문자열을 배열로 나눈 값 |
 | `n_base`, `n_intraday` | 다음 날 이월할 계약 수와 당일 장중 추가 계약 수. 이전 버전의 저장 행은 두 값이 `null`이다 |
-| `binding` | 밴드·상한 적용 전 원신호 비교 결과(`h_mkt`, `h_alt`, `tie`) |
+| `h_add` | 장중 추가 계약 수를 보유량 대비 비율로 환산한 값. 장중 계약 수가 없는 이전 버전의 저장 행은 `null`이다 |
+| `binding` | 밴드·상한 적용 전 원신호 비교 결과(`h_base`, `h_news`, `tie`) |
 | `gdelt` | 원본 집계 `cnt`, `nrm`, `tone`, `lvr`, `hours_present`, `status` 및 전 거래일 대비 톤 급락 `tone_drop` |
 
 - 백테스트 기간은 `config.yaml`의 `backtest_start`~`backtest_end`이고 `periods`도 설정값 그대로다.
 - `daily`의 `roll`·`proxy`는 전략(`strategy`) 행 기준이다.
+- `signal_stats.h_news_gt_h_base_days`는 뉴스 경보가 기본 목표비율보다 높았던 날의 수다. 실제 장중 추가 체결일은 `intraday_trade_days`에서 확인한다.
 - 백테스트 결과는 신호 행 수·마지막 날짜와 DB·WAL 파일 수정 시각이 같으면 서버 메모리에 보관한 결과를 다시 쓴다.
-- 서버가 처음 DB를 열 때 표가 없으면 `init_db`로 만든다.
 
 ## 데이터 위치
 
@@ -227,8 +229,8 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 |---|---|---|
 | `spot_missing` | 직전 거래일 종가 없음 | 기본 리밸런싱 보류, 장중 추가 0 |
 | `mkt_warmup` | EWMA·목표변동성 미확정 | 기본 계약 유지, 장중 추가 0 |
-| `gdelt_missing` | GDELT 구간 미수집 | h_gdelt = 0 |
+| `gdelt_missing` | GDELT 구간 미수집 | `h_news = 0` |
 | `gdelt_zero` | 구간 기사 0건 | 계산은 그대로 진행 |
-| `gdelt_na` | 상태 정상이나 h_gdelt NaN (백분위 이력 부족 등) | h_gdelt = 0 |
+| `gdelt_na` | 상태 정상이나 `h_news`를 계산할 수 없음 (백분위 이력 부족 등) | `h_news = 0` |
 | `cb_score_missing` | 반영 대상 성명서에 `lm_version` 점수 없음 | h_cb = 0 |
-| `band_hold` | 마지막 적용 `h_mkt`와 차이가 `rebalance_band` 미만 | 기본 계약 유지. 당일 추가 수량은 별도로 계산 |
+| `band_hold` | 마지막 적용 `h_base`와 차이가 `rebalance_band` 미만 | 기본 계약 유지. 당일 추가 수량은 별도로 계산 |

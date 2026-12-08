@@ -72,14 +72,14 @@ CREATE TABLE IF NOT EXISTS signals_daily (
     date TEXT PRIMARY KEY,
     sigma_prev REAL,
     sigma_target REAL,
-    h_mkt REAL,
+    h_base REAL,
     p_T REAL,
     p_V REAL,
-    h_gdelt REAL,
+    h_news REAL,
     h_cb REAL,
     cb_doc_date TEXT,
     cb_age INTEGER,
-    h_alt REAL,
+    h_add REAL,
     h REAL,
     N_target INTEGER,
     N_base INTEGER,
@@ -109,6 +109,13 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 """
 
+_LEGACY_SIGNAL_COLUMNS = {
+    "h_mkt": "h_base",
+    "h_gdelt": "h_news",
+    "h_alt": "h_add",
+}
+_INTRADAY_COLUMNS = ("N_base", "N_intraday")
+
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
@@ -120,23 +127,59 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _signal_columns(conn: sqlite3.Connection) -> set[str]:
+    return {row[1] for row in conn.execute("PRAGMA table_info(signals_daily)")}
+
+
 def has_intraday_columns(conn: sqlite3.Connection) -> bool:
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(signals_daily)")}
-    return {"N_base", "N_intraday"} <= columns
+    return set(_INTRADAY_COLUMNS) <= _signal_columns(conn)
+
+
+def has_current_signal_schema(conn: sqlite3.Connection) -> bool:
+    columns = _signal_columns(conn)
+    return (
+        {*_LEGACY_SIGNAL_COLUMNS.values(), *_INTRADAY_COLUMNS} <= columns
+        and columns.isdisjoint(_LEGACY_SIGNAL_COLUMNS)
+    )
+
+
+def _migrate_signals(conn: sqlite3.Connection) -> None:
+    # 스키마 확인과 변경을 한 트랜잭션에 묶어 CLI와 API의 동시 초기화를 허용한다.
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        columns = _signal_columns(conn)
+        for name in _INTRADAY_COLUMNS:
+            if name not in columns:
+                conn.execute(f'ALTER TABLE signals_daily ADD COLUMN "{name}" INTEGER')
+
+        rebuild_add = False
+        for old, new in _LEGACY_SIGNAL_COLUMNS.items():
+            if old not in columns:
+                continue
+            if new in columns:
+                conn.execute(f'UPDATE signals_daily SET "{new}" = coalesce("{new}", "{old}")')
+                conn.execute(f'ALTER TABLE signals_daily DROP COLUMN "{old}"')
+            else:
+                conn.execute(f'ALTER TABLE signals_daily RENAME COLUMN "{old}" TO "{new}"')
+            rebuild_add |= new == "h_add"
+
+        if rebuild_add:
+            # 저장된 총 비율에서 장중 계약의 지분을 분리한다. 구 단일 포지션은 추가 비율이 없다.
+            conn.execute("""
+                UPDATE signals_daily
+                SET h_add = CASE
+                    WHEN N_intraday = 0 THEN 0.0
+                    WHEN N_intraday > 0 THEN h * N_intraday / (N_base + N_intraday)
+                END
+                """)
 
 
 def init_db(db_path: str | Path) -> sqlite3.Connection:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
-        if not has_intraday_columns(conn):
-            # CLI와 서버가 동시에 구 DB를 열어도 한 번만 열을 추가한다.
-            conn.execute("BEGIN IMMEDIATE")
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(signals_daily)")}
-            for name in ("N_base", "N_intraday"):
-                if name not in columns:
-                    conn.execute(f"ALTER TABLE signals_daily ADD COLUMN {name} INTEGER")
-        conn.commit()
+        if not has_current_signal_schema(conn):
+            _migrate_signals(conn)
     except Exception:
         conn.close()
         raise

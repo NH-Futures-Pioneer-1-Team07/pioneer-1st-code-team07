@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from alt_hedge.db import init_db
+from alt_hedge.db import _LEGACY_SIGNAL_COLUMNS, has_current_signal_schema, init_db
 from app.api import hedge
 from app.config import Settings
 from app.main import create_app
@@ -60,12 +60,12 @@ def seed(db_path):
         ],
     )
     conn.executemany(
-        "INSERT INTO signals_daily (date, sigma_prev, sigma_target, h_mkt, p_T, p_V, h_gdelt, h_cb, cb_doc_date, cb_age, "
-        "h_alt, h, N_target, flags) VALUES (?, 0.3, 0.2, ?, 0.5, 0.5, ?, 0, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO signals_daily (date, sigma_prev, sigma_target, h_base, p_T, p_V, h_news, h_cb, cb_doc_date, cb_age, "
+        "h, N_target, flags) VALUES (?, 0.3, 0.2, ?, 0.5, 0.5, ?, 0, ?, ?, ?, ?, ?)",
         [
-            ("2023-03-03", 0.5, 0.0, None, None, 0.0, 0.5, 50, "gdelt_gkg"),
-            ("2023-03-06", 0.3, 0.8, "2023-02-01", 20, 0.8, 0.8, 80, "gdelt_gkg"),
-            ("2023-03-07", None, 0.0, "2023-02-01", 21, 0.0, None, None, "gdelt_gkg,spot_missing"),
+            ("2023-03-03", 0.5, 0.0, None, None, 0.5, 50, "gdelt_gkg"),
+            ("2023-03-06", 0.3, 0.8, "2023-02-01", 20, 0.8, 80, "gdelt_gkg"),
+            ("2023-03-07", None, 0.0, "2023-02-01", 21, None, None, "gdelt_gkg,spot_missing"),
         ],
     )
     # 2023-03-06 거래일 구간 [03-02 22:00Z, 03-05 22:00Z) 72시간을 모두 채운다.
@@ -103,6 +103,32 @@ def test_빈_DB의_백테스트는_400이다(client):
     assert "신호" in response.json()["detail"]
 
 
+def test_first_api_read_migrates_old_signal_columns(client, db_path):
+    seed(db_path)
+    conn = init_db(db_path)
+    with conn:
+        conn.execute(
+            "UPDATE signals_daily SET N_target=30, N_base=30, N_intraday=20, h=0.5, h_add=h_news "
+            "WHERE date='2023-03-06'"
+        )
+        for old, new in _LEGACY_SIGNAL_COLUMNS.items():
+            conn.execute(f'ALTER TABLE signals_daily RENAME COLUMN "{new}" TO "{old}"')
+    conn.close()
+
+    response = client.get("/api/hedge/overview")
+    assert response.status_code == 200
+    previous = response.json()["previous"]
+    assert previous["h_base"] == 0.30 and previous["h_news"] == 0.80
+    assert previous["h_add"] == pytest.approx(0.20)
+    assert previous["binding"] == "h_news"
+    assert (previous["n_base"], previous["n_intraday"], previous["h"]) == (30, 20, .50)
+    for endpoint in ("/signals", "/fomc", "/jobs", "/backtest"):
+        assert client.get("/api/hedge" + endpoint).status_code == 200
+    conn = init_db(db_path)
+    assert has_current_signal_schema(conn)
+    conn.close()
+
+
 def test_신호에_현물_종가_결정_쪽_GDELT가_붙는다(client, db_path):
     seed(db_path)
     rows = client.get("/api/hedge/signals").json()["rows"]
@@ -110,10 +136,11 @@ def test_신호에_현물_종가_결정_쪽_GDELT가_붙는다(client, db_path):
     assert [r["date"] for r in rows] == ["2023-03-03", "2023-03-06", "2023-03-07"]
     first, second, third = rows
     assert first["spot_close"] == 102 and first["spot_close_prev"] == 100
-    assert first["binding"] == "h_mkt"
+    assert first["binding"] == "h_base"
     assert first["cb_doc_date"] is None and first["cb_age"] is None
     assert second["spot_close_prev"] == 102
-    assert second["binding"] == "h_alt"
+    assert second["binding"] == "h_news"
+    assert second["h_add"] is None
     assert second["flags"] == ["gdelt_gkg"]
     assert second["N_target"] == 80 and second["cb_age"] == 20
     assert second["n_base"] is None and second["n_intraday"] is None
@@ -174,16 +201,16 @@ def test_백테스트를_날짜별_전략_비교로_준다(client, db_path):
     seed(db_path)
     body = client.get("/api/hedge/backtest").json()
 
-    assert [s["id"] for s in body["strategies"]] == ["strategy", "no_hedge", "h_mkt_only"]
+    assert [s["id"] for s in body["strategies"]] == ["strategy", "no_hedge", "h_base_only"]
     assert body["params"]["price_source"] == "futures"
     assert set(body["periods"]) == {"train", "validation", "full"}
     assert [d["date"] for d in body["daily"]] == ["2023-03-03", "2023-03-06", "2023-03-07"]
     d0 = body["daily"][0]
-    assert set(d0["equity"]) == {"strategy", "no_hedge", "h_mkt_only"}
-    assert d0["n"] == {"strategy": 50, "no_hedge": 0, "h_mkt_only": 50}
-    assert set(d0["cost"]) == {"strategy", "h_mkt_only"}
+    assert set(d0["equity"]) == {"strategy", "no_hedge", "h_base_only"}
+    assert d0["n"] == {"strategy": 50, "no_hedge": 0, "h_base_only": 50}
+    assert set(d0["cost"]) == {"strategy", "h_base_only"}
     assert body["daily"][2]["roll"] is True
-    assert {m["strategy"] for m in body["metrics"]} == {"strategy", "no_hedge", "h_mkt_only"}
+    assert {m["strategy"] for m in body["metrics"]} == {"strategy", "no_hedge", "h_base_only"}
     assert all(isinstance(s["period"], str) for s in body["signal_stats"])
     assert client.get("/api/hedge/backtest?price_source=spot").json()["params"]["price_source"] == "spot"
     assert client.get("/api/hedge/backtest?price_source=x").status_code == 422
@@ -209,7 +236,7 @@ def test_hedge_api_splits_base_and_intraday_contracts(client, db_path):
     assert report["params"]["strategy_version"] == "current"
     assert report["strategies"][0] == {"id": "strategy", "label": "전략 h (기본 + 장중 추가)"}
     active, next_day = report["daily"][1:]
-    assert active["n"]["strategy"] == active["n_base"]["strategy"] == active["n_base"]["h_mkt_only"] == 30
+    assert active["n"]["strategy"] == active["n_base"]["strategy"] == active["n_base"]["h_base_only"] == 30
     assert active["n_intraday"]["strategy"] == 20
     assert next_day["n_base"]["strategy"] == 30 and next_day["n_intraday"]["strategy"] == 0
     full = next(row for row in report["metrics"] if (row["period"], row["strategy"]) == ("full", "strategy"))

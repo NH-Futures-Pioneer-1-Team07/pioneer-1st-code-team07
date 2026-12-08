@@ -10,8 +10,8 @@ import pytest
 
 from alt_hedge.signals import (
     compute_h_cb,
-    compute_h_gdelt,
-    compute_h_mkt,
+    compute_h_news,
+    compute_h_base,
     rolling_pct_prior,
     score_lm_document,
 )
@@ -48,8 +48,8 @@ def market_close() -> pd.Series:
     return pd.Series(100.0 * np.exp(np.r_[0.0, returns.cumsum()]), index=dates)
 
 
-def test_compute_h_mkt_sigma_prev_uses_previous_close(market_close) -> None:
-    actual = compute_h_mkt(market_close)
+def test_compute_h_base_sigma_prev_uses_previous_close(market_close) -> None:
+    actual = compute_h_base(market_close)
     assert actual.index.equals(market_close.index)
     assert actual["sigma_prev"].iloc[:2].isna().all()
     assert actual["sigma_prev"].iloc[2] == pytest.approx(math.sqrt(252) * 0.001)
@@ -57,67 +57,67 @@ def test_compute_h_mkt_sigma_prev_uses_previous_close(market_close) -> None:
 
     shocked = market_close.copy()
     shocked.loc["2025-01-02"] *= math.exp(2.0)
-    shocked_result = compute_h_mkt(shocked)
+    shocked_result = compute_h_base(shocked)
     pd.testing.assert_frame_equal(actual.loc[:"2025-01-02"], shocked_result.loc[:"2025-01-02"])
     assert shocked_result.loc["2025-01-03", "sigma_prev"] > actual.loc["2025-01-03", "sigma_prev"]
 
 
-def test_compute_h_mkt_target_is_fixed_to_2023_2024(market_close) -> None:
+def test_compute_h_base_target_is_fixed_to_2023_2024(market_close) -> None:
     expected_target = math.sqrt(252) * np.std([0.01, -0.01, 0.02, -0.02], ddof=1)
-    actual = compute_h_mkt(market_close)
+    actual = compute_h_base(market_close)
     assert actual["sigma_target"].to_numpy() == pytest.approx(np.full(len(market_close), expected_target))
 
     outside_train_changed = market_close.copy()
     outside_train_changed.iloc[0] *= 2.0
     outside_train_changed.loc["2025-01-02":] *= 3.0
-    pd.testing.assert_series_equal(actual["sigma_target"], compute_h_mkt(outside_train_changed)["sigma_target"])
+    pd.testing.assert_series_equal(actual["sigma_target"], compute_h_base(outside_train_changed)["sigma_target"])
 
 
-def test_compute_h_mkt_clips_target_ratio(market_close) -> None:
-    actual = compute_h_mkt(market_close)
+def test_compute_h_base_clips_target_ratio(market_close) -> None:
+    actual = compute_h_base(market_close)
     for row in actual.dropna().itertuples():
         expected = min(max(1.0 - row.sigma_target / row.sigma_prev, 0.0), 1.0)
-        assert row.h_mkt == pytest.approx(expected)
-    assert actual.loc["2023-01-02", "h_mkt"] == 0.0
-    assert 0.0 < actual.loc["2025-01-03", "h_mkt"] < 1.0
-    assert actual["h_mkt"].dropna().between(0.0, 1.0).all()
+        assert row.h_base == pytest.approx(expected)
+    assert actual.loc["2023-01-02", "h_base"] == 0.0
+    assert 0.0 < actual.loc["2025-01-03", "h_base"] < 1.0
+    assert actual["h_base"].dropna().between(0.0, 1.0).all()
 
 
 @pytest.mark.parametrize("current_drop,expected_p_t", [(-10.0, 0.0), (15.5, 0.75)])
-def test_compute_h_gdelt_blocks_tone_drop_at_or_below_q3(current_drop, expected_p_t) -> None:
+def test_compute_h_news_blocks_tone_drop_at_or_below_q3(current_drop, expected_p_t) -> None:
     tone = [0.0, *(-np.arange(1, 21).cumsum())]
     df = pd.DataFrame({"tone": [*tone, tone[-1] - current_drop], "lvr": [math.nan, *range(20), 100.0]})
-    actual = compute_h_gdelt(df)
+    actual = compute_h_news(df)
     assert actual.iloc[-1]["p_T"] == expected_p_t
     assert actual.iloc[-1]["p_V"] == 1.0
-    assert actual.iloc[-1]["h_gdelt"] == 0.0
+    assert actual.iloc[-1]["h_news"] == 0.0
 
 
-def test_compute_h_gdelt_uses_drop_percentile_and_volume() -> None:
+def test_compute_h_news_uses_drop_percentile_and_volume() -> None:
     # 악재 순위 19/20, 거래량 순위 9/20. 당일은 순위 모집단에서 제외한다.
     tone = [0.0, *(-np.arange(1, 21).cumsum())]
     df = pd.DataFrame({"tone": [*tone, tone[-1] - 19.5], "lvr": [math.nan, *range(20), 8.5]})
     original = df.copy(deep=True)
-    actual = compute_h_gdelt(df)
+    actual = compute_h_news(df)
     assert actual.iloc[-1]["p_T"] == pytest.approx(0.95)
     assert actual.iloc[-1]["p_V"] == pytest.approx(0.45)
-    assert actual.iloc[-1]["h_gdelt"] == pytest.approx(0.36)
+    assert actual.iloc[-1]["h_news"] == pytest.approx(0.36)
     assert actual.iloc[-1]["tone_drop"] == pytest.approx(19.5)
-    pd.testing.assert_series_equal(actual["h_gdelt"], compute_h_gdelt(df.assign(tone=df["tone"] + 100))["h_gdelt"])
+    pd.testing.assert_series_equal(actual["h_news"], compute_h_news(df.assign(tone=df["tone"] + 100))["h_news"])
     pd.testing.assert_frame_equal(df, original)
 
 
-def test_compute_h_gdelt_missing_tone_is_neutral() -> None:
+def test_compute_h_news_missing_tone_is_neutral() -> None:
     df = pd.DataFrame({"tone": [-1.0, -2.0, math.nan, -10.0], "lvr": [1.0, 2.0, 3.0, 4.0]})
-    actual = compute_h_gdelt(df)
+    actual = compute_h_news(df)
     assert actual.loc[2, "p_T"] == 0.5
     assert actual.loc[2, "p_V"] == 1.0
-    assert actual.loc[2, "h_gdelt"] == 0.0
+    assert actual.loc[2, "h_news"] == 0.0
     assert actual.loc[3, "p_T"] == 0.5
-    assert actual.loc[3, "h_gdelt"] == 0.0
+    assert actual.loc[3, "h_news"] == 0.0
     assert actual.loc[0, "p_T"] == 0.5
     assert math.isnan(actual.loc[0, "p_V"])
-    assert actual.loc[0, "h_gdelt"] == 0.0
+    assert actual.loc[0, "h_news"] == 0.0
 
 
 def test_score_lm_document_deduplicates_vocab_and_counts_occurrences() -> None:

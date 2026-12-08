@@ -41,7 +41,7 @@ def test_gkg_import_preserves_cutoff_and_distinguishes_missing_from_zero(tmp_pat
         days = compute_daily_gdelt_metrics(db, "2024-02-05", "2024-02-06")
         assert list(days["status"]) == ["missing", "zero"]
         assert days.iloc[0]["hours_present"] == 71
-        assert days.iloc[0]["h_gdelt"] == 0
+        assert days.iloc[0]["h_news"] == 0
     finally:
         db.close()
 

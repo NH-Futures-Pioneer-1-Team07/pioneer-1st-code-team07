@@ -23,7 +23,7 @@ from alt_hedge.collect.bigquery_gkg import collect_gkg_window
 from alt_hedge.config import load_config
 from alt_hedge.collect.gkg import import_hourly_csv
 from alt_hedge.db import init_db
-from alt_hedge.signals import compute_h_gdelt
+from alt_hedge.signals import compute_h_news
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +199,7 @@ def aggregate_interval_metrics(
 
 
 DAILY_METRIC_COLUMNS = [
-    "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_gdelt", "tone_drop",
+    "date", "cnt", "nrm", "tone", "lvr", "hours_present", "status", "p_T", "p_V", "h_news", "tone_drop",
 ]
 
 
@@ -212,7 +212,7 @@ def compute_daily_gdelt_metrics(
     pct_window: int = 252,
     tone_threshold: float = 0.75,
 ) -> pd.DataFrame:
-    """DB의 시간별 자료로 거래일별 원본 지표와 `p_T`, `p_V`, `h_gdelt`를 계산한다.
+    """DB의 시간별 자료로 거래일별 원본 지표와 `p_T`, `p_V`, `h_news`를 계산한다.
 
     구간 `I(T) = [E(T-1), E(T))`이다.
     GDELT 시간봉은 시작 시각 라벨이므로 `E(T)` 봉(`22:00~23:00 UTC`)은 컷오프 이후라 제외한다.
@@ -222,12 +222,12 @@ def compute_daily_gdelt_metrics(
     - `ok`: `I(T)`를 모두 수집했고 `cnt > 0`
     - `zero`: 전체가 덮였고 `cnt == 0` (tone 결측 → `p_T = 0.5`)
     - `missing`: 구간 안에 전체 기사 수(`norm`)가 없는 시간봉이 있음.
-      `cnt`, `nrm`, `tone`, `lvr`는 NaN이라 백분위 이력에서 빠지고 `h_gdelt = 0`이다 (§5 GDELT 미수집).
+      `cnt`, `nrm`, `tone`, `lvr`는 NaN이라 백분위 이력에서 빠지고 `h_news = 0`이다 (§5 GDELT 미수집).
       `p_T`는 tone 결측 기본값 0.5, `p_V`는 NaN이다.
 
     `hours_present`는 구간 안에서 `norm`이 있는 시간 수이며 `missing`에도 실제 값을 남긴다.
     `p_T`는 전 거래일 대비 톤 급락 폭(`tone_drop`)의 과거 순위다. 두 날 중 한 날의
-    톤이 없으면 `p_T = 0.5`, `h_gdelt = 0`이다. 순위 이력이 없으면 순위가 NaN일 수 있다.
+    톤이 없으면 `p_T = 0.5`, `h_news = 0`이다. 순위 이력이 없으면 순위가 NaN일 수 있다.
     """
     sessions = get_krx_sessions(start_date, end_date)
     if not sessions:
@@ -260,8 +260,8 @@ def compute_daily_gdelt_metrics(
     df = pd.DataFrame(records)
     for col in ("cnt", "nrm", "tone", "lvr"):
         df[col] = df[col].astype(float)
-    out = compute_h_gdelt(df, window=pct_window, tone_threshold=tone_threshold)
-    out.loc[out["status"] == "missing", "h_gdelt"] = 0.0
+    out = compute_h_news(df, window=pct_window, tone_threshold=tone_threshold)
+    out.loc[out["status"] == "missing", "h_news"] = 0.0
     return out[DAILY_METRIC_COLUMNS]
 
 

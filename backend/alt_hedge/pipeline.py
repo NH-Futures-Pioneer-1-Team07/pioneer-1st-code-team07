@@ -5,8 +5,9 @@
 
 | 신호 | T에서 사용하는 정보 |
 |---|---|
-| h_mkt | 직전 거래일(T-1)까지의 종가 (T 종가 미사용) |
-| h_gdelt | T 07:00 KST까지의 GDELT 시간봉으로 계산한 전 거래일 대비 톤 급락 |
+| h_base | 직전 거래일(T-1)까지의 종가 (T 종가 미사용) |
+| h_news | T 07:00 KST까지의 GDELT 시간봉으로 계산한 전 거래일 대비 톤 급락 |
+| h_add | 상한·반올림을 적용한 당일 추가 계약의 현물 대비 비율 |
 | h_cb | T 08:00 KST 이전에 발표된 최근 FOMC 성명서 (참고 전용) |
 
 flags (쉼표 구분):
@@ -15,10 +16,10 @@ flags (쉼표 구분):
 |---|---|
 | spot_missing | 직전 거래일 종가 없음 → 기본 계약 유지, 장중 추가 없음 |
 | mkt_warmup | EWMA·목표변동성 미확정 → 기본 계약 유지, 장중 추가 없음 |
-| gdelt_missing | GDELT 미수집 → h_gdelt = 0 (§5) |
+| gdelt_missing | GDELT 미수집 → h_news = 0 (§5) |
 | gdelt_gkg | 해당 실행에서 BigQuery GKG 시간봉 사용 |
 | gdelt_zero | 구간 기사 0건 |
-| gdelt_na | 상태는 정상이나 h_gdelt NaN(백분위 이력 부족 등) → h_gdelt = 0 |
+| gdelt_na | 상태는 정상이나 h_news NaN(백분위 이력 부족 등) → h_news = 0 |
 | cb_score_missing | 반영 대상 성명서에 `lm_version` 점수 행 없음 → h_cb = 0 |
 | band_hold | 시장 헤지비율과 마지막 적용값의 차이가 밴드 미만 → 기본 계약 유지 |
 
@@ -54,14 +55,14 @@ SIGNAL_COLUMNS = [
     "date",
     "sigma_prev",
     "sigma_target",
-    "h_mkt",
+    "h_base",
     "p_T",
     "p_V",
-    "h_gdelt",
+    "h_news",
     "h_cb",
     "cb_doc_date",
     "cb_age",
-    "h_alt",
+    "h_add",
     "h",
     "N_target",
     "flags",
@@ -89,7 +90,7 @@ def _num(x: Any) -> float | None:
 
 
 # ---------------------------------------------------------------------------
-# h_mkt
+# h_base
 # ---------------------------------------------------------------------------
 
 
@@ -106,16 +107,16 @@ def _load_spot_closes(conn: sqlite3.Connection, spot_start: str) -> pd.Series:
 
 
 def _sigma_after_close(closes: pd.Series, cfg: dict[str, Any]) -> pd.DataFrame:
-    """종가 날짜 d마다 'd 종가까지 반영한' sigma·목표·h_mkt를 반환한다.
+    """종가 날짜 d마다 'd 종가까지 반영한' sigma·목표·h_base를 반환한다.
 
-    `compute_h_mkt`의 행 i 값은 행 i-1 종가까지만 사용하므로, 마지막 종가 뒤에
+    `compute_h_base`의 행 i 값은 행 i-1 종가까지만 사용하므로, 마지막 종가 뒤에
     더미 행을 붙여 한 칸씩 당긴다. 결과의 d 행이 d 다음 거래일의 신호가 된다.
     """
     if closes.empty:
-        return pd.DataFrame(columns=["sigma_prev", "sigma_target", "h_mkt"])
+        return pd.DataFrame(columns=["sigma_prev", "sigma_target", "h_base"])
     sentinel = (pd.Timestamp(closes.index[-1]) + pd.Timedelta(days=1)).date().isoformat()
     ext = pd.concat([closes, pd.Series([closes.iloc[-1]], index=[sentinel])])
-    out = signals.compute_h_mkt(
+    out = signals.compute_h_base(
         ext,
         train_start=str(cfg.get("train_start", "2023-01-01")),
         train_end=str(cfg.get("train_end", "2024-12-31")),
@@ -127,7 +128,7 @@ def _sigma_after_close(closes: pd.Series, cfg: dict[str, Any]) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# h_gdelt
+# h_news
 # ---------------------------------------------------------------------------
 
 
@@ -154,7 +155,7 @@ def _load_gdelt(conn: sqlite3.Connection, start: date, end: date, cfg: dict[str,
         out[key] = {
             "p_T": _num(rec.get("p_T")),
             "p_V": _num(rec.get("p_V")),
-            "h_gdelt": _num(rec.get("h_gdelt")),
+            "h_news": _num(rec.get("h_news")),
             "status": str(rec["status"]) if has_status and rec.get("status") is not None else "ok",
         }
     return out
@@ -224,8 +225,8 @@ def _split_flags(flags: str | None) -> list[str]:
     return [f for f in (flags or "").split(",") if f]
 
 
-def _market_band_holds(h_mkt: float, anchor: float | None, band: float) -> bool:
-    return anchor is not None and abs(h_mkt - anchor) < band
+def _market_band_holds(h_base: float, anchor: float | None, band: float) -> bool:
+    return anchor is not None and abs(h_base - anchor) < band
 
 
 def _load_market_anchor(conn: sqlite3.Connection, before: str, start: str, band: float) -> float | None:
@@ -233,8 +234,8 @@ def _load_market_anchor(conn: sqlite3.Connection, before: str, start: str, band:
     if has_intraday_columns(conn):
         row = conn.execute(
             """
-            SELECT h_mkt FROM signals_daily
-            WHERE date < ? AND h_mkt IS NOT NULL AND N_base IS NOT NULL AND N_intraday IS NOT NULL
+            SELECT h_base FROM signals_daily
+            WHERE date < ? AND h_base IS NOT NULL AND N_base IS NOT NULL AND N_intraday IS NOT NULL
               AND instr(',' || coalesce(flags, '') || ',', ',band_hold,') = 0
             ORDER BY date DESC LIMIT 1
             """,
@@ -246,15 +247,15 @@ def _load_market_anchor(conn: sqlite3.Connection, before: str, start: str, band:
     anchor = None
     rows = conn.execute(
         """
-        SELECT h_mkt FROM signals_daily
-        WHERE date >= ? AND date < ? AND h_mkt IS NOT NULL AND N_target IS NOT NULL
+        SELECT h_base FROM signals_daily
+        WHERE date >= ? AND date < ? AND h_base IS NOT NULL AND N_target IS NOT NULL
         ORDER BY date
         """,
         (start, before),
     )
-    for (h_mkt,) in rows:
-        if not _market_band_holds(h_mkt, anchor, band):
-            anchor = h_mkt
+    for (h_base,) in rows:
+        if not _market_band_holds(h_base, anchor, band):
+            anchor = h_base
     return anchor
 
 
@@ -312,8 +313,9 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
         rec: dict[str, Any] = {c: None for c in SIGNAL_COLUMNS}
         rec["date"] = ts
         rec["N_intraday"] = 0
+        rec["h_add"] = 0.0
 
-        # h_gdelt
+        # h_news
         flags.append("gdelt_gkg")
         g = None if ts == unavailable_date else gd.get(ts)
         status = g["status"] if g else "missing"
@@ -322,15 +324,15 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
         if status == "missing":
             flags.append("gdelt_missing")
             rec["p_T"] = 0.5
-            h_gdelt = 0.0
+            h_news = 0.0
         else:
             if status == "zero":
                 flags.append("gdelt_zero")
-            h_gdelt = g["h_gdelt"]
-            if h_gdelt is None:
+            h_news = g["h_news"]
+            if h_news is None:
                 flags.append("gdelt_na")
-                h_gdelt = 0.0
-        rec["h_gdelt"] = h_gdelt
+                h_news = 0.0
+        rec["h_news"] = h_news
 
         # h_cb: 이 거래일 08:00 KST 이전 최근 성명서 (참고 지표)
         h_cb = 0.0
@@ -344,9 +346,7 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
             delta = doc["delta_lm"] if doc["delta_lm"] is not None else 0.0
             h_cb = signals.compute_h_cb(delta, age, cap=cap, half_life_days=half_life)
         rec["h_cb"] = h_cb
-        rec["h_alt"] = h_gdelt
-
-        # h_mkt: 직전 거래일 종가까지
+        # h_base: 직전 거래일 종가까지
         prev = sessions[ti - 1] if ti > 0 else None
         if prev is None or prev not in mkt.index:
             flags.append("spot_missing")
@@ -356,21 +356,22 @@ def compute_signals(conn: sqlite3.Connection, start: str | date, end: str | date
         m = mkt.loc[prev]
         rec["sigma_prev"] = _num(m["sigma_prev"])
         rec["sigma_target"] = _num(m["sigma_target"])
-        h_mkt = _num(m["h_mkt"])
-        rec["h_mkt"] = h_mkt
-        if h_mkt is None:
+        h_base = _num(m["h_base"])
+        rec["h_base"] = h_base
+        if h_base is None:
             flags.append("mkt_warmup")
         else:
-            market_target = _target_contracts(h_mkt, shares, mult)
-            if _market_band_holds(h_mkt, anchor, band):
+            market_target = _target_contracts(h_base, shares, mult)
+            if _market_band_holds(h_base, anchor, band):
                 flags.append("band_hold")
             else:
-                anchor = h_mkt
+                anchor = h_base
                 n_base = min(max_contracts, market_target)
-            raw_add = _target_contracts(max(h_mkt, h_gdelt), shares, mult) - market_target
+            raw_add = _target_contracts(max(h_base, h_news), shares, mult) - market_target
             rec["N_intraday"] = min(cap_contracts, max(0, raw_add), max_contracts - n_base)
 
         rec["N_target"] = rec["N_base"] = n_base
+        rec["h_add"] = rec["N_intraday"] * mult / shares
         rec["h"] = (n_base + rec["N_intraday"]) * mult / shares
         rec["flags"] = ",".join(flags)
         records.append(rec)

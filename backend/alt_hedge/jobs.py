@@ -8,7 +8,7 @@
 | spot | T-10일 ~ 직전 거래일(T-1) 현물 일봉 수집, T-1 종가 확인 | `spot_missing` → 신호 없음 |
 | futures | 직전 거래일(T-1) 월물·연결선물 일봉 수집 | 신호에 영향 없음 |
 | fomc | 새 FOMC 성명서 확인·수집 후 `lm_version`으로 채점 | 이전 성명서로 계산 |
-| gdelt | `[E(T-1), E(T))` 수집 (08:00 KST 마감), 이어서 최근 30일의 빈 구간 백필 | `gdelt_missing` → h_gdelt = 0 |
+| gdelt | `[E(T-1), E(T))` 수집 (08:00 KST 마감), 이어서 최근 30일의 빈 구간 백필 | `gdelt_missing` → h_news = 0 |
 | signals | `pipeline.run(T, T)` | - |
 
 | 단계 묶음(phase) | 단계 | 권장 실행 시각 (KST) |
