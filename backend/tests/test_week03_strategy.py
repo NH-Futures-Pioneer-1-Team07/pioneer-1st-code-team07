@@ -77,7 +77,7 @@ def decide(**kwargs):
 def test_매니페스트가_해외_ZN과_일봉_5분봉_입력을_선언한다():
     instrument = MANIFEST.instruments[0]
 
-    assert (instrument.market, instrument.exchange, instrument.code) == ("overseas", "FCME", "ZNZ26")
+    assert (instrument.market, instrument.exchange, instrument.code) == ("overseas", "FCME", "ZNH27")
     assert MANIFEST.bar.size == 5 and MANIFEST.series["daily"].unit == "day" and MANIFEST.history_bars == 20
     assert MANIFEST.parameters["profit_loss_rate"].default == 0.2
 

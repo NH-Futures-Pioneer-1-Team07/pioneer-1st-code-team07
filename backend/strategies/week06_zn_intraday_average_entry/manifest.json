@@ -3,10 +3,10 @@
   "description": "3주차 ZN 중기 방향과 5분봉 교차를 따릅니다. 추가 매수는 당일 매수 평단보다 낮은 가격, 추가 매도는 당일 매도 평단보다 높은 가격에만 지정가로 진입합니다.",
   "instruments": [
     {
-      "name": "미국 10년 국채선물 2026년 12월물",
+      "name": "미국 10년 국채선물 2027년 3월물",
       "market": "overseas",
       "exchange": "FCME",
-      "code": "ZNZ26",
+      "code": "ZNH27",
       "multiplier": 1000,
       "margin": 2083,
       "tick_size": 0.015625

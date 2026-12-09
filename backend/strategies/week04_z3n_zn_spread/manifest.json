@@ -3,21 +3,21 @@
   "description": "Z3N 3년·ZN 10년 선물을 1:1로 묶은 스프레드가 최근 일봉 스프레드 분포의 밴드를 5분봉에서 벗어나면 평균회귀 방향으로 진입하고, 중앙값 근처로 돌아오면 청산합니다.",
   "instruments": [
     {
-      "name": "Z3N·ZN 스프레드 2026년 12월물 (Z3N 1 : ZN 1)",
+      "name": "Z3N·ZN 스프레드 2027년 3월물 (Z3N 1 : ZN 1)",
       "market": "overseas",
       "exchange": "FCME",
-      "code": "Z3NZ26-ZNZ26",
+      "code": "Z3NH27-ZNH27",
       "multiplier": 1000,
       "margin": 4063,
       "tick_size": 0.0234375,
       "legs": [
         {
-          "code": "Z3NZ26",
+          "code": "Z3NH27",
           "ratio": 1,
           "weight": 2
         },
         {
-          "code": "ZNZ26",
+          "code": "ZNH27",
           "ratio": -1
         }
       ]

@@ -3,10 +3,10 @@
   "description": "일봉 15일선·30일선으로 매매 방향을 허용하고, 5분봉 5개·20개 이동평균 교차로 진입합니다. VIX 구간별 하루 신규 진입 한도와 증거금 대비 손익 기준으로 관리합니다.",
   "instruments": [
     {
-      "name": "미국 10년 국채선물 2026년 12월물",
+      "name": "미국 10년 국채선물 2027년 3월물",
       "market": "overseas",
       "exchange": "FCME",
-      "code": "ZNZ26",
+      "code": "ZNH27",
       "multiplier": 1000,
       "margin": 2083,
       "tick_size": 0.015625

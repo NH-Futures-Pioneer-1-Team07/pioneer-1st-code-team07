@@ -21,9 +21,9 @@ def test_두_스프레드_전략이_함께_등록된다():
 
 def test_z3n_zn_종목은_1대1_계약과_승수_반영_가중치를_가진다():
     instrument = registered().get("week04_z3n_zn_spread").manifest.instruments[0]
-    assert instrument.code == "Z3NZ26-ZNZ26"
+    assert instrument.code == "Z3NH27-ZNH27"
     assert instrument.multiplier == 1000
-    assert [(leg.code, leg.ratio, leg.price_weight) for leg in instrument.legs] == [("Z3NZ26", 1, 2.0), ("ZNZ26", -1, -1.0)]
+    assert [(leg.code, leg.ratio, leg.price_weight) for leg in instrument.legs] == [("Z3NH27", 1, 2.0), ("ZNH27", -1, -1.0)]
     # 슬리피지 1틱: 두 종목이 1호가씩 불리하게 체결되는 폭(승수 1,000 기준)
     assert instrument.tick_size == 2 * 0.00390625 + 0.015625
     assert instrument.margin == 2000 + 2063

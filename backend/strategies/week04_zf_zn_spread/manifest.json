@@ -3,20 +3,20 @@
   "description": "ZF 5년·ZN 10년 선물을 3:2로 묶은 스프레드가 최근 일봉 스프레드 분포의 밴드를 5분봉에서 벗어나면 평균회귀 방향으로 진입하고, 중앙값 근처로 돌아오면 청산합니다.",
   "instruments": [
     {
-      "name": "ZF·ZN 스프레드 2026년 12월물 (ZF 3 : ZN 2)",
+      "name": "ZF·ZN 스프레드 2027년 3월물 (ZF 3 : ZN 2)",
       "market": "overseas",
       "exchange": "FCME",
-      "code": "ZFZ26-ZNZ26",
+      "code": "ZFH27-ZNH27",
       "multiplier": 1000,
       "margin": 8251,
       "tick_size": 0.0546875,
       "legs": [
         {
-          "code": "ZFZ26",
+          "code": "ZFH27",
           "ratio": 3
         },
         {
-          "code": "ZNZ26",
+          "code": "ZNH27",
           "ratio": -2
         }
       ]
