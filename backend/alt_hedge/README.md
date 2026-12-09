@@ -170,7 +170,7 @@ uv run --with-requirements alt_hedge/requirements.txt python -m alt_hedge.cli da
 | futures | 같은 범위에서 보유 월물 일봉이 없는 거래일 | NH 조회. 현물 대용 없이 선물 가격으로 채운다. NH가 돌려주지 않는 날은 결과에 `unavailable`로 남는다 |
 | fomc | 마지막 성명서 이후 | 새 성명서 수집·채점 |
 | gdelt | 가장 이른 빠진 날 30일 전 ~ 07:00 컷오프가 지난 마지막 거래일 | BigQuery 백필, 이미 있는 7일 구간은 건너뜀 |
-| signals | 07:00 컷오프가 지난 마지막 거래일까지의 빠진 날 (`spot_missing` 보류 행 포함) | 과거는 날짜순 사후 계산(`recovery`). 오늘은 라이브 규칙을 따라 08:00 전에 받은 GKG가 없으면 `h_news = 0`이며, 08:00 이후 만들면 `recovery late` |
+| signals | 07:00 컷오프가 지난 마지막 거래일까지의 빠진 날 (`spot_missing` 보류 행 포함) | 과거는 날짜순 사후 계산(`recovery`). 오늘은 08:00 전이면 마감 규칙을 따라 그 전에 받은 GKG가 없을 때 `h_news = 0`이다. 08:00 이후 서버를 처음 열면 마감 없이 백필한 GKG로 `h_news`를 계산하고 `recovery late`로 남긴다 |
 
 - 과거 날짜의 복구 신호는 수집을 마친 뒤의 데이터로 계산한 사후 값이다.
 - 장전 작업이 오늘 행을 먼저 쓴 뒤 과거 공백을 채우면, 08:00 전일 때만 band_hold 기준을 맞추려 오늘 신호를 다시 계산한다. 08:00 이후에는 오늘 결정을 유지한다.

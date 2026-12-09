@@ -78,6 +78,7 @@ def _fake_sources(monkeypatch, calls):
 
     def step_signals(ctx):
         calls.setdefault("live", []).append(ctx.trade_date.isoformat())
+        calls["live_force"] = ctx.force
         ctx.conn.execute("INSERT OR REPLACE INTO signals_daily (date, h, flags) VALUES (?, 0.4, 'gdelt_missing')",
                          (ctx.trade_date.isoformat(),))
         return "h=0.4 flags=gdelt_missing"
@@ -101,6 +102,7 @@ def test_recover_fills_past_gap_and_applies_live_rule_today(conn, cfg, monkeypat
     assert "unavailable=2025-03-04" in out["futures"]
     assert calls["gdelt"] == ("2025-02-02", "2025-03-05")
     assert calls["signals"] == ["2025-03-04"] and calls["live"] == ["2025-03-05"]
+    assert calls["live_force"] is True  # 08:00 이후 첫 시작은 마감 없이 복구한 GKG로 계산
     msgs = dict(conn.execute("SELECT trade_date, message FROM job_runs WHERE step = 'signals'").fetchall())
     assert msgs["2025-03-04"].startswith("recovery h=")
     assert msgs["2025-03-05"].startswith("recovery late h=0.4 flags=gdelt_missing")
@@ -114,7 +116,7 @@ def test_recover_fills_gap_left_behind_by_morning_slot(conn, cfg, monkeypatch):
     _sig(conn, "2025-03-05")  # morning이 방금 쓴 오늘 행
     out = recovery.recover(conn, _cfg(cfg), kst("2025-03-05T07:30"), extras={"nh_client": object()})
     assert calls["signals"] == ["2025-02-28", "2025-03-04"]
-    assert calls["live"] == ["2025-03-05"]
+    assert calls["live"] == ["2025-03-05"] and calls["live_force"] is False
     assert out["signals"] == "computed=3 (2025-02-28~2025-03-05)"
 
 
