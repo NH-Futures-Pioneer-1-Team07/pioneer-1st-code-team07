@@ -1,0 +1,28 @@
+{
+  "name": "7주차 삼성전자 동적 헤지",
+  "description": "삼성전자 현물 1,000주를 보유한 것으로 보고 삼성전자 주식선물을 매도해 방어합니다. 전일 EWMA 변동성으로 정한 기본 계약은 이월하고, 장전 GDELT 톤 급락에 따른 추가 계약은 시가 직후 매도해 종가 직전에 환매수합니다. 계약 수는 alt_hedge 장전 작업이 저장한 신호를 읽습니다.",
+  "instruments": [
+    {
+      "name": "삼성전자선물 2027년 1월물",
+      "market": "domestic",
+      "code": "A1171000",
+      "multiplier": 10
+    }
+  ],
+  "bar": { "unit": "minute", "size": 5 },
+  "backtest_engine": "alt_hedge",
+  "parameters": {
+    "entry_time": {
+      "default": "09:05",
+      "description": "기본 계약 조정과 장중 추가 매도를 내는 시각(HH:MM, 한국 시간). 이 시각 이후 첫 봉 마감에서 낸다"
+    },
+    "exit_time": {
+      "default": "15:20",
+      "description": "장중 추가 계약을 전량 환매수하는 시각(HH:MM, 한국 시간). 기본 계약은 다음 거래일로 이월한다"
+    },
+    "order_valid_bars": {
+      "default": 2,
+      "description": "진입 주문 유효 시한(봉 개수)"
+    }
+  }
+}

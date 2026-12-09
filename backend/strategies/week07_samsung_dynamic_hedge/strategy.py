@@ -1,0 +1,133 @@
+from datetime import time
+from pathlib import Path
+
+from alt_hedge.config import load_config
+from alt_hedge.db import load_trade_signal
+from strategy_base.interface import BaseStrategy
+from strategy_base.models import (
+    Context,
+    Decision,
+    DecisionResult,
+    IntentKind,
+    OrderIntent,
+    Side,
+    StrategyOutput,
+)
+
+BASE_PREFIX = "base-"
+ADD_PREFIX = "add-"
+
+
+class Strategy(BaseStrategy):
+    """삼성전자 동적 헤지. 현물 보유분은 전략 밖에 있고, 선물 매도 계약만 매매한다.
+
+    - 거래일의 `N_base`(이월 기본 계약)와 `N_intraday`(장중 추가 계약)는 alt_hedge 장전 작업이 저장한 신호를 읽는다.
+    - 진입 시각 이후 첫 봉에서 기본 계약을 `N_base`에 맞추고 추가 계약을 매도한다. 같은 날 한 번만 낸다.
+    - 청산 시각 이후 첫 봉에서 추가 계약만 환매수한다. 기본 계약은 이월한다.
+    """
+
+    def __init__(self, params, db_path: str | Path | None = None):
+        super().__init__(params)
+        self._db_path = db_path
+
+    def _signal(self, day: str) -> dict | None:
+        return load_trade_signal(self._db_path or load_config()["db_path"], day)
+
+    def on_bar(self, ctx: Context) -> StrategyOutput:
+        entry_time = time.fromisoformat(self.params["entry_time"])
+        exit_time = time.fromisoformat(self.params["exit_time"])
+        day = ctx.now.date().isoformat()
+        now = ctx.now.time()
+        if now >= exit_time:
+            return self._cover_add(ctx, day)
+        if now < entry_time or ctx.open_orders or ctx.state.get("entered") == day:
+            return StrategyOutput()
+
+        signal = self._signal(day)
+        if signal is None:
+            return StrategyOutput(
+                decisions=[Decision(ctx.now, DecisionResult.SKIP, "저장된 헤지 신호가 없어 포지션을 유지")],
+                state={**ctx.state, "entered": day},
+            )
+        orders = self._base_orders(ctx, day, int(signal["N_base"]))
+        add = int(signal["N_intraday"])
+        if add > 0:
+            orders.append(self._sell(f"{ADD_PREFIX}{day}", add, "장전 뉴스 경보 추가 헤지"))
+        detail = {key: signal[key] for key in ("h_base", "h_news", "h_add", "h", "N_base", "N_intraday")}
+        if orders:
+            decision = Decision(ctx.now, DecisionResult.SELL if any(o.side == Side.SELL for o in orders) else DecisionResult.BUY, "신호 계약 수에 맞춰 조정", detail=detail)
+        else:
+            decision = Decision(ctx.now, DecisionResult.HOLD, "기본 계약 수가 같아 유지", detail=detail)
+        return StrategyOutput(orders=orders, decisions=[decision], state={**ctx.state, "entered": day})
+
+    def describe(self, ctx: Context):
+        signal = self._signal(ctx.now.date().isoformat())
+        if signal is None:
+            return {"sections": [{"title": "헤지 신호", "headline": "오늘 신호 없음", "tone": "neutral", "rows": []}]}
+        pct = lambda value: "-" if value is None else f"{value * 100:.1f}%"  # noqa: E731
+        return {
+            "sections": [
+                {
+                    "title": "헤지 신호",
+                    "headline": f"기본 {signal['N_base']}계약 + 추가 {signal['N_intraday']}계약 매도",
+                    "tone": "sell" if signal["N_base"] + signal["N_intraday"] else "neutral",
+                    "rows": [
+                        ["기본 목표비율 h_base", pct(signal["h_base"])],
+                        ["뉴스 경보 h_news", pct(signal["h_news"])],
+                        ["장중 추가 h_add", pct(signal["h_add"])],
+                        ["최종 h", pct(signal["h"])],
+                    ],
+                }
+            ]
+        }
+
+    # ---- 주문 만들기 ----
+
+    def _sell(self, entry_id: str, quantity: int, reason: str) -> OrderIntent:
+        return OrderIntent(
+            side=Side.SELL,
+            quantity=quantity,
+            kind=IntentKind.ENTRY,
+            entry_id=entry_id,
+            reason=reason,
+            valid_bars=self.params["order_valid_bars"],
+        )
+
+    def _base_orders(self, ctx: Context, day: str, target: int) -> list[OrderIntent]:
+        base_lots = [lot for lot in ctx.lots if lot.entry_id.startswith(BASE_PREFIX) and lot.side == Side.SELL]
+        held = sum(lot.quantity for lot in base_lots)
+        if target > held:
+            return [self._sell(f"{BASE_PREFIX}{day}", target - held, "기본 헤지 계약 확대")]
+        orders: list[OrderIntent] = []
+        excess = held - target
+        for lot in base_lots:
+            if excess <= 0:
+                break
+            quantity = min(lot.quantity, excess)
+            orders.append(
+                OrderIntent(
+                    side=Side.BUY,
+                    quantity=quantity,
+                    kind=IntentKind.EXIT,
+                    entry_id=lot.entry_id,
+                    reason="기본 헤지 계약 축소",
+                )
+            )
+            excess -= quantity
+        return orders
+
+    def _cover_add(self, ctx: Context, day: str) -> StrategyOutput:
+        if ctx.open_orders:
+            return StrategyOutput()
+        orders = [
+            OrderIntent(
+                side=Side.BUY,
+                quantity=lot.quantity,
+                kind=IntentKind.EXIT,
+                entry_id=lot.entry_id,
+                reason="장중 추가 헤지 종가 청산",
+            )
+            for lot in ctx.lots
+            if lot.entry_id.startswith(ADD_PREFIX) and lot.side == Side.SELL
+        ]
+        return StrategyOutput(orders=orders)

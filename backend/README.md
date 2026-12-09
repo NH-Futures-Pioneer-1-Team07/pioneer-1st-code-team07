@@ -32,7 +32,7 @@ uv run uvicorn app.main:create_app --factory --reload
 - `STRATEGIES_DIR`, `RUNS_DIR`, `SWEEPS_DIR`, `REPORTS_DIR`, `MINUTE_CACHE_DIR`는 선택이다. 생략하면 `backend/strategies`, `backend/runs`, `backend/sweeps`, `backend/reports`, `backend/data/minute_cache`를 쓴다.
 - `NH_OVERSEAS_APP_KEY`, `NH_OVERSEAS_APP_SECRET`는 해외 API(`/trade/v1/overseas/*`)용 키다. 국내 키로는 해외 API가 `EGW016`(호출 권한 없음)으로 거절된다. 해외 전략을 쓸 때만 필요하다.
 - `NH_APP_KEY`, `NH_APP_SECRET`는 NH선물 API를 부를 때만 필요하다. `TRADING_ENV`가 고른 환경(모의 또는 실전)의 키를 넣는다. 없으면 서버는 시작하지만 NH를 부르는 순간 필요한 변수 이름을 알려 주는 오류가 난다.
-- 서버가 실행 중이면 삼성전자 동적 헤지 일별 작업(평일 07:00·18:00 KST)을 실행한다. 일정과 준비 사항은 [alt_hedge/README.md](alt_hedge/README.md#서버-스케줄러)에 있다. `ALT_HEDGE_SCHEDULER=false`로 끈다. 대시보드용 읽기 전용 API(`/api/hedge/*`)는 [alt_hedge/README.md](alt_hedge/README.md#api)에 있다.
+- 서버가 실행 중이면 삼성전자 동적 헤지 일별 작업(평일 07:00·18:00 KST)을 실행한다. 일정과 준비 사항은 [alt_hedge/README.md](alt_hedge/README.md#서버-스케줄러)에 있다. `ALT_HEDGE_SCHEDULER=false`로 끈다. 7주차 전략(`strategies/week07_samsung_dynamic_hedge`)이 이 작업이 저장한 신호를 읽는다. 별도 화면은 없고 모의매매·백테스트 화면의 전략 선택 목록에서 실행한다. 읽기 전용 API(`/api/hedge/*`)는 [alt_hedge/README.md](alt_hedge/README.md#api)에 있다.
 - `GDELT_BIGQUERY_PROJECT`는 장전 GDELT 조회에 쓸 BigQuery 프로젝트 ID다.
 - `.env`에는 비밀정보가 들어갈 수 있으므로 커밋하지 않는다.
 
@@ -78,6 +78,7 @@ uv run pytest
    - `series`(선택): 판단에 함께 쓰는 추가 봉 계열. 일봉만 지원한다. 예: `{"daily": {"unit": "day", "size": 1}}`. `ctx.series["daily"]`로 받는다.
    - `chart_lines`(선택): 모의매매 차트에 그릴 판단용 선. 항목은 `series`(`bar`는 판단 기준 봉 차트, `daily`는 일봉 차트), `kind`(`sma` 단순이동평균은 `period` 필요, `previous_close` 직전 거래일 종가선은 일봉만), `label`, 마우스를 올렸을 때 보이는 `description`이다. `label`을 `describe`의 항목 이름과 같게 쓰면 "현재 판단" 패널의 같은 항목에도 설명이 붙는다.
    - `history_bars`(선택, 기본 0): 장이 열린 첫 봉에서도 지표를 계산하도록 전날까지의 `bar` 봉을 이 개수만큼 앞에 이어 준다.
+   - `backtest_engine`(선택, 기본 `minute`): `alt_hedge`이면 분봉 시뮬레이션 대신 저장된 일별 신호로 백테스트한다(7주차 동적 헤지).
    - `parameters`: 파라미터 이름, 기본값, 설명. 전략 문서의 파라미터 목록과 같은 이름을 쓴다.
      - 화면에서 시작 전에 바꿀 수 있는 값이면 `editable`을 켜고, 입력칸 이름 `label`, `unit`(`percent`는 0.2를 20%로 표시), 허용 범위 `min`·`max`를 적는다. 모의매매·백테스트 시작 요청의 `params`가 범위를 벗어나거나 숫자가 아니면 `422`로 거부한다.
 3. `strategy.py`의 `Strategy` 클래스에 전략 문서의 판단 규칙을 구현한다.

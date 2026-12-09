@@ -1,6 +1,6 @@
 # alt_hedge (삼성전자 동적 헤지)
 
-기존 `backend/strategies/` 분봉 전략 프레임워크와 독립된 일별 동적 헤지 패키지다.
+일별 신호·데이터 수집 패키지다. 화면에서는 `backend/strategies/week07_samsung_dynamic_hedge`가 이 패키지의 저장 신호를 읽어 모의매매·백테스트 전략으로 실행한다.
 설계 기준 문서는 [docs/strategies/week07_samsung_dynamic_hedge.md](../../docs/strategies/week07_samsung_dynamic_hedge.md)다.
 장전 작업은 기본 이월 계약과 당일 추가 계약을 계산·저장한다. 시가 진입과 종가 청산은 백테스트 체결 모형이며 NH 주문 API에는 연결되어 있지 않다.
 
@@ -11,6 +11,16 @@
 - 반올림 전 뉴스 추가 목표비율은 `min(intraday_cap_ratio, max(0, h_news - h_base))`다. 실제 `N_intraday`는 밴드 적용 전 기본 신호와 기본·뉴스 중 큰 신호를 각각 계약 수로 반올림한 뒤 양의 차이로 구한다. 총 보유량의 20%와 남은 미헤지 수량이 상한이며 1계약부터 집행한다. 시가 매도와 종가 청산 양쪽에 편도 비용을 계산한다.
 - `h_add`는 `N_intraday × 승수 ÷ 보유 주식 수`이고, `h`는 `(N_base + N_intraday) × 승수 ÷ 보유 주식 수`다. 기본 헤지 비교군의 ID는 `h_base_only`다.
 - 기존 DB를 처음 열 때 신호 열 이름을 자동 이전한다. 저장된 장중 계약 수를 기준으로 `h_add`를 복원한다. 공식 백테스트 전에는 해당 기간의 현행 신호를 저장한다. 현행 `N_target`은 호환용 `N_base` 별칭이다.
+
+## 전략 목록 연동
+
+| 화면 | 동작 |
+|---|---|
+| 모의매매 | 5분봉 전략이다. 09:05 이후 첫 봉에서 그날 `signals_daily`의 `N_base`에 맞춰 선물 기본 계약을 조정하고 `N_intraday`를 매도한다. 15:20 이후 첫 봉에서 추가 계약만 환매수한다. NH 모의계좌에 실제 주문을 전송한다. 장전 신호가 없으면 판단을 건너뛴다. |
+| 백테스트 | 분봉 시뮬레이션 대신 `alt_hedge.backtest`로 계산하고(`manifest.json`의 `backtest_engine: alt_hedge`) 결과를 다른 전략과 같은 `runs/` 기록 형식으로 남긴다. 순손익은 현물 보유 손익·선물 손익·비용의 합이고 `result.json`의 `comparison`에 무헤지·`h_base_only`를 함께 둔다. 슬리피지는 적용하지 않는다. |
+
+- 백테스트 가능 기간은 현행 신호(계약 수 포함)와 현물 종가가 모두 저장된 구간이다. 신호가 비어 있으면 `alt pipeline run --start 2023-01-02 --end <어제>`로 먼저 저장한다.
+- 모의 종목은 manifest의 월물 하나로 고정한다. 월물이 만기되면 `manifest.json`의 종목명·코드를 다음 월물로 바꾼다. 모의매매를 멈추면 기존 규칙대로 보유 계약을 모두 청산한다.
 
 ## 패키지 구성
 
@@ -29,7 +39,7 @@
 | `cli.py` | 운영 명령 (bootstrap, backfill, coverage, status, daily) | `python -m alt_hedge.cli` |
 | `scheduler.py` | 백엔드 서버 실행 중 일별 작업을 정해진 시각에 실행 | `uv run uvicorn app.main:create_app --factory` |
 | `recovery.py` | 서버가 꺼져 있던 동안 빠진 원천 데이터·신호 복구 (서버 시작 시 자동) | `python -m alt_hedge.cli recover` |
-| `dashboard.py` | 대시보드 API(`/api/hedge`)용 읽기 전용 조회 | 백엔드 서버 |
+| `dashboard.py` | 읽기 전용 조회 API(`/api/hedge`) | 백엔드 서버 |
 
 ## 설치와 테스트
 

@@ -184,3 +184,20 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
         conn.close()
         raise
     return conn
+
+
+def load_trade_signal(db_path: str | Path, trade_date: str) -> dict | None:
+    """거래일의 기본·장중 추가 계약 수. 신호가 없거나 이전 스키마라 계약 수가 없으면 `None`."""
+    conn = connect(db_path)
+    try:
+        if not has_intraday_columns(conn):
+            return None
+        row = conn.execute(
+            "SELECT date, h_base, h_news, h_add, h, N_base, N_intraday, flags FROM signals_daily WHERE date = ?",
+            (trade_date,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or row["N_base"] is None:
+        return None
+    return {**dict(row), "N_intraday": row["N_intraday"] or 0}

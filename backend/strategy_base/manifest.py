@@ -161,6 +161,8 @@ class Manifest(BaseModel):
     chart_lines: list[ChartLine] = Field(default_factory=list)
     parameters: dict[str, ParameterSpec] = Field(default_factory=dict)
     backtest: BacktestSpec | None = None
+    # 백테스트 실행기. `minute`은 분봉 시뮬레이션이고, `alt_hedge`는 저장된 일별 신호로 계산하는 삼성전자 동적 헤지 백테스트다.
+    backtest_engine: Literal["minute", "alt_hedge"] = "minute"
 
     @field_validator("series")
     @classmethod

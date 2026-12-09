@@ -22,6 +22,8 @@ from app.runners.availability import (
     sparse_below,
 )
 from app.runners.backtest import Assumptions, BacktestEngine, daily_bars, infer_tick
+from alt_hedge.config import load_config as load_hedge_config
+from app.runners import hedge_backtest
 from app.runners.inputs import ExtraInputs
 from app.runners.minute_backtest import MinuteBacktestEngine
 from app.runners.overseas import (
@@ -139,7 +141,9 @@ class BacktestService:
         probe_factory: Callable[[str, int], ProbeSource] | None = None,
         daily_fetcher: DailyFetcher | None = None,
         today: Callable[[], date] | None = None,
+        hedge_cfg: dict[str, Any] | None = None,
     ):
+        self._hedge_cfg = hedge_cfg
         self._settings = settings
         self._registry = registry
         self._store = store
@@ -161,6 +165,16 @@ class BacktestService:
         if registered is None:
             raise BacktestRejected(404, "전략을 찾을 수 없습니다")
         instrument = registered.manifest.instruments[0]
+        if registered.manifest.backtest_engine == "alt_hedge":
+            found_hedge = hedge_backtest.signal_range(self._hedge_config())
+            return {
+                "strategy_id": strategy_id,
+                "instrument": {"name": instrument.name, "market": instrument.market, "code": instrument.code},
+                "start": found_hedge[0].isoformat() if found_hedge else None,
+                "end": found_hedge[1].isoformat() if found_hedge else None,
+                "last_trading_day": found_hedge[1].isoformat() if found_hedge else None,
+                "sparse_days": {},
+            }
         if not instrument.code:
             raise BacktestRejected(422, "전략의 종목에 종목코드가 필요합니다")
         self._check_market(instrument)
@@ -173,6 +187,9 @@ class BacktestService:
             "last_trading_day": found.last_trading_day.isoformat() if found and found.last_trading_day else None,
             "sparse_days": {day.isoformat(): bars for day, bars in found.sparse_days.items()} if found else {},
         }
+
+    def _hedge_config(self) -> dict[str, Any]:
+        return self._hedge_cfg if self._hedge_cfg is not None else load_hedge_config()
 
     def _check_market(self, instrument: Any) -> None:
         """종목의 시장에 필요한 값과 NH 인증 정보가 있는지 확인한다."""
@@ -234,6 +251,8 @@ class BacktestService:
             raise BacktestRejected(404, "전략을 찾을 수 없습니다")
         manifest = registered.manifest
         instrument = manifest.instruments[0]
+        if manifest.backtest_engine == "alt_hedge":
+            return self._start_hedge(registered, start, end, initial_capital, params)
         if manifest.bar.unit != "minute":
             raise BacktestRejected(422, "분봉 전략만 백테스트할 수 있습니다")
         if not instrument.code or not instrument.multiplier:
@@ -274,6 +293,60 @@ class BacktestService:
             )
             self._thread.start()
             return dict(self._current)
+
+    def _start_hedge(
+        self, registered: RegisteredStrategy, start: date, end: date, initial_capital: float, params: dict[str, Any] | None
+    ) -> dict[str, str]:
+        """삼성전자 동적 헤지: 저장된 일별 신호로 계산한다. 슬리피지는 적용하지 않는다."""
+        manifest, cfg = registered.manifest, self._hedge_config()
+        instrument = manifest.instruments[0]
+        self._validate_period(start, end, initial_capital)
+        merged = self._merge_params(manifest, params)
+        available = hedge_backtest.signal_range(cfg)
+        if available is None:
+            raise BacktestRejected(422, "백테스트할 수 있는 저장된 헤지 신호가 없습니다")
+        if start < available[0] or end > available[1]:
+            raise BacktestRejected(
+                422, f"백테스트할 수 있는 기간은 {available[0].isoformat()}부터 {available[1].isoformat()}까지입니다"
+            )
+        with self._lock:
+            if self._current is not None:
+                raise BacktestRejected(409, "이미 실행 중인 백테스트가 있습니다")
+            recorder = self._store.start_run(
+                strategy_id=registered.id,
+                strategy_name=manifest.name,
+                mode="backtest",
+                instrument={"name": instrument.name, "market": instrument.market, "code": instrument.code, "multiplier": instrument.multiplier},
+                params=merged,
+                period={"start": start.isoformat(), "end": end.isoformat()},
+                initial_capital=initial_capital,
+                assumptions=hedge_backtest.describe_assumptions(cfg),
+            )
+            self._current = {"strategy_id": registered.id, "mode": "backtest", "run_id": recorder.run_id}
+            self._thread = threading.Thread(
+                target=self._hedge_job, args=(recorder, cfg, start, end, initial_capital), daemon=True
+            )
+            self._thread.start()
+            return dict(self._current)
+
+    def _hedge_job(self, recorder: RunRecorder, cfg: dict[str, Any], start: date, end: date, initial_capital: float) -> None:
+        try:
+            recorder.record("event", text="백테스트 시작", start=start.isoformat(), end=end.isoformat())
+
+            def compute(done: int, total: int) -> None:
+                recorder.update_meta(progress={"stage": "compute", "done": done, "total": total})
+
+            compute(0, 0)
+            result = hedge_backtest.run(recorder, cfg, start, end, initial_capital, compute)
+            recorder.record("event", text="백테스트 완료", net_pnl=result["net_pnl"], trades=result["trade_count"])
+            recorder.update_meta(progress={"stage": "done", "done": result["days"], "total": result["days"]})
+            recorder.finish(result)
+        except Exception as error:
+            recorder.record("event", level="error", text=f"백테스트가 오류로 멈췄습니다: {type(error).__name__}: {error}")
+            recorder.finish(status="error")
+        finally:
+            with self._lock:
+                self._current = None
 
     def _extra_inputs(self, manifest: Manifest, instrument: Any, start: date, recorder: RunRecorder) -> ExtraInputs:
         series = {}
