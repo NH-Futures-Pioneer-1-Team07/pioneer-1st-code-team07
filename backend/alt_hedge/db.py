@@ -211,9 +211,21 @@ def load_recent_signals(db_path: str | Path, end_date: str, limit: int = 60) -> 
         if not has_intraday_columns(conn):
             return []
         rows = conn.execute(
-            "SELECT date, h_base, h_news, h FROM signals_daily WHERE date <= ? ORDER BY date DESC LIMIT ?",
+            "SELECT date, h_base, h_news, h, N_base, N_intraday FROM signals_daily WHERE date <= ? ORDER BY date DESC LIMIT ?",
             (end_date, limit),
         ).fetchall()
     finally:
         conn.close()
     return [dict(row) for row in reversed(rows)]
+
+
+def load_job_runs(db_path: str | Path, trade_date: str) -> list[dict]:
+    """거래일의 일별 작업 상태(`step`, `status`, `message`). 기록이 없으면 빈 목록."""
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT step, status, message FROM job_runs WHERE trade_date = ? ORDER BY step", (trade_date,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in rows]

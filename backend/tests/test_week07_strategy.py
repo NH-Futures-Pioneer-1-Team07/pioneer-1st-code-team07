@@ -145,3 +145,15 @@ def test_describe_uses_account_net_for_holding(db_path):
     assert sections["보유 대비 목표"]["headline"] == "5계약 더 매도"
     after = {s["title"]: s for s in strategy.describe(replace(ctx(strategy, (15, 30)), account_net=-70))["sections"]}
     assert after["보유 대비 목표"]["headline"] == "10계약 환매수"
+
+
+def test_describe_without_signal_shows_previous_signal_and_holding(db_path):
+    strategy, _ = load(db_path)
+    from dataclasses import replace
+
+    today = replace(ctx(strategy, (9, 5)), now=datetime(2026, 12, 12, 9, 5), account_net=-60)
+    sections = {s["title"]: s for s in strategy.describe(today)["sections"]}
+    assert sections["헤지 신호"]["headline"] == "오늘 신호 없음 · 포지션 유지"
+    assert ["직전 신호 일자", "2026-12-11"] in sections["헤지 신호"]["rows"]
+    assert sections["보유 현황"]["headline"] == "60계약 매도"
+    assert "오늘 작업 상태" in sections
