@@ -115,8 +115,9 @@ def test_describe_explains_basis_holdings_and_flags(db_path):
     lots = [Lot("base-2026-12-10", Side.SELL, 50, 100.0)]
     sections = {s["title"]: s for s in strategy.describe(ctx(strategy, (9, 5), lots=lots))["sections"]}
     assert sections["뉴스 경보 근거"]["headline"] == "경보 발동"
-    assert ["기본 보유 / 목표", "50 / 60계약"] in sections["보유 대비 목표"]["rows"]
-    assert sections["보유 대비 목표"]["headline"] == "기본 +10계약 조정"
+    assert ["보유(운용 기록)", "50계약 매도"] in sections["보유 대비 목표"]["rows"]
+    assert ["목표 (기본+추가)", "70계약 매도"] in sections["보유 대비 목표"]["rows"]
+    assert sections["보유 대비 목표"]["headline"] == "20계약 더 매도"
     assert sections["신호 상태"]["rows"][0][0] == "band_hold"
     assert ["전일 변동성 σ(연율)", "40.0%"] in sections["기본 헤지 근거"]["rows"]
 
@@ -132,3 +133,15 @@ def test_describe_includes_recent_h_chart(db_path):
     assert chart["x"] == ["2026-12-10", "2026-12-11"]
     assert [item["name"] for item in chart["series"]] == ["최종 h", "기본 목표비율 h_base", "뉴스 경보 h_news"]
     assert chart["series"][0]["values"] == [0.5, 0.7]
+
+
+def test_describe_uses_account_net_for_holding(db_path):
+    strategy, _ = load(db_path)
+    base = ctx(strategy, (9, 5))
+    from dataclasses import replace
+
+    sections = {s["title"]: s for s in strategy.describe(replace(base, account_net=-65))["sections"]}
+    assert ["계좌 보유", "65계약 매도"] in sections["보유 대비 목표"]["rows"]
+    assert sections["보유 대비 목표"]["headline"] == "5계약 더 매도"
+    after = {s["title"]: s for s in strategy.describe(replace(ctx(strategy, (15, 30)), account_net=-70))["sections"]}
+    assert after["보유 대비 목표"]["headline"] == "10계약 환매수"

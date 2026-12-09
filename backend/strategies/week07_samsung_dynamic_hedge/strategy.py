@@ -89,7 +89,13 @@ class Strategy(BaseStrategy):
         flags = [flag for flag in (signal.get("flags") or "").split(",") if flag]
         base_held = sum(lot.quantity for lot in ctx.lots if lot.entry_id.startswith(BASE_PREFIX) and lot.side == Side.SELL)
         add_held = sum(lot.quantity for lot in ctx.lots if lot.entry_id.startswith(ADD_PREFIX) and lot.side == Side.SELL)
-        gap = signal["N_base"] - base_held
+        # 계좌의 순포지션이 있으면 그 값을, 없으면 이번 운용의 기록을 보유로 본다. 매도는 양수 계약 수로 센다.
+        held = -ctx.account_net if ctx.account_net is not None else base_held + add_held
+        exit_done = ctx.now.time() >= time.fromisoformat(self.params["exit_time"])
+        target = signal["N_base"] + (0 if exit_done else signal["N_intraday"])
+        need = target - held
+        held_text = f"{held}계약 매도" if held >= 0 else f"{-held}계약 매수"
+        need_text = "추가 매매 없음" if need == 0 else (f"{need}계약 더 매도" if need > 0 else f"{-need}계약 환매수")
         alarm = signal["h_news"] is not None and signal["h_news"] > 0
         entered = ctx.state.get("entered") == day
         return {
@@ -126,11 +132,13 @@ class Strategy(BaseStrategy):
                 },
                 {
                     "title": "보유 대비 목표",
-                    "headline": "조정 없음" if gap == 0 and add_held == signal["N_intraday"] else (f"기본 {gap:+d}계약 조정" if gap else "추가 계약 대기"),
-                    "tone": "neutral" if gap == 0 else ("sell" if gap > 0 else "buy"),
+                    "headline": need_text,
+                    "tone": "neutral" if need == 0 else ("sell" if need > 0 else "buy"),
                     "rows": [
-                        ["기본 보유 / 목표", f"{base_held} / {signal['N_base']}계약"],
-                        ["추가 보유 / 목표", f"{add_held} / {signal['N_intraday']}계약"],
+                        ["계좌 보유" if ctx.account_net is not None else "보유(운용 기록)", held_text],
+                        ["목표 (기본+추가)", f"{target}계약 매도"],
+                        ["내역 기본 / 추가", f"{signal['N_base']} / {target - signal['N_base']}계약"],
+                        ["미체결 주문", f"{len(ctx.open_orders)}건"],
                         ["오늘 진입", "완료" if entered else "대기"],
                         ["추가 계약 환매수", self.params["exit_time"]],
                     ],

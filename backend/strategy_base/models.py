@@ -94,6 +94,7 @@ class Context:
     - `unrealized_pnl`: 보유분 전체의 평가손익(통화 단위). 수수료는 포함하지 않는다.
     - `entry_fills`: `now`의 한국 시간 날짜에 체결된 신규 진입. 이미 청산한 진입분도 담는다.
     - `tick_size`: 실행 종목의 호가 단위. 값을 알 수 없으면 `None`이다.
+    - `account_net`: 모의계좌의 실행 종목 순포지션(매수 +, 매도 -). 모의매매의 마지막 계좌 대조 결과이며 조회 전이거나 백테스트면 `None`이다.
     """
 
     now: datetime
@@ -110,6 +111,7 @@ class Context:
     unrealized_pnl: float | None = None
     entry_fills: Sequence[EntryFill] = ()
     tick_size: float | None = None
+    account_net: int | None = None
 
     @property
     def net_quantity(self) -> int:

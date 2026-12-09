@@ -357,6 +357,7 @@ class PaperSession:
             unrealized_pnl=self.ledger.unrealized(reference) if reference is not None else None,
             entry_fills=self.ledger.entry_fills(decision_now.date()),
             tick_size=self.config.tick_size,
+            account_net=self.account_net,
             **self.extras.fields(decision_now),
         )
 
