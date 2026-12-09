@@ -156,4 +156,3 @@ def test_describe_without_signal_shows_previous_signal_and_holding(db_path):
     assert sections["헤지 신호"]["headline"] == "오늘 신호 없음 · 포지션 유지"
     assert ["직전 신호 일자", "2026-12-11"] in sections["헤지 신호"]["rows"]
     assert sections["보유 현황"]["headline"] == "60계약 매도"
-    assert "오늘 작업 상태" in sections

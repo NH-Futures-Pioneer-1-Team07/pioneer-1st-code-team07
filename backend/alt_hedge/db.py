@@ -218,14 +218,3 @@ def load_recent_signals(db_path: str | Path, end_date: str, limit: int = 60) -> 
         conn.close()
     return [dict(row) for row in reversed(rows)]
 
-
-def load_job_runs(db_path: str | Path, trade_date: str) -> list[dict]:
-    """거래일의 일별 작업 상태(`step`, `status`, `message`). 기록이 없으면 빈 목록."""
-    conn = connect(db_path)
-    try:
-        rows = conn.execute(
-            "SELECT step, status, message FROM job_runs WHERE trade_date = ? ORDER BY step", (trade_date,)
-        ).fetchall()
-    finally:
-        conn.close()
-    return [dict(row) for row in rows]

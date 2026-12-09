@@ -2,7 +2,7 @@ from datetime import time
 from pathlib import Path
 
 from alt_hedge.config import load_config
-from alt_hedge.db import load_job_runs, load_recent_signals, load_trade_signal
+from alt_hedge.db import load_recent_signals, load_trade_signal
 from strategy_base.interface import BaseStrategy
 from strategy_base.models import (
     Context,
@@ -151,15 +151,13 @@ class Strategy(BaseStrategy):
         }
 
     def _describe_without_signal(self, ctx: Context, day: str, chart: dict | None):
-        """오늘 신호가 없을 때. 매매는 하지 않고 포지션을 유지하므로 직전 신호·계좌 보유·작업 상태를 보여 준다."""
+        """오늘 신호가 없을 때. 매매는 하지 않고 포지션을 유지하므로 직전 신호와 계좌 보유를 보여 준다."""
         pct = lambda value: "-" if value is None else f"{value * 100:.1f}%"  # noqa: E731
         previous = (load_recent_signals(self._db_path or load_config()["db_path"], day, 1) or [None])[-1]
-        jobs = load_job_runs(self._db_path or load_config()["db_path"], day)
         held = -ctx.account_net if ctx.account_net is not None else sum(
             lot.quantity for lot in ctx.lots if lot.side == Side.SELL
         )
         held_text = f"{held}계약 매도" if held >= 0 else f"{-held}계약 매수"
-        failed = [job for job in jobs if job["status"] == "failed"]
         sections = [
             {
                 "title": "헤지 신호",
@@ -179,13 +177,6 @@ class Strategy(BaseStrategy):
                     ["계좌 보유" if ctx.account_net is not None else "보유(운용 기록)", held_text],
                     ["미체결 주문", f"{len(ctx.open_orders)}건"],
                 ],
-            },
-            {
-                "title": "오늘 작업 상태",
-                "headline": "작업 실패 있음" if failed else ("기록 없음" if not jobs else "작업 기록"),
-                "tone": "neutral",
-                "rows": [[job["step"], job["status"]] for job in jobs]
-                or [["신호", "장전 작업이 아직 신호를 저장하지 않았습니다"]],
             },
         ]
         return {"sections": sections, **({"chart": chart} if chart else {})}
