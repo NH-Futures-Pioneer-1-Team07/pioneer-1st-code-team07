@@ -119,3 +119,16 @@ def test_describe_explains_basis_holdings_and_flags(db_path):
     assert sections["보유 대비 목표"]["headline"] == "기본 +10계약 조정"
     assert sections["신호 상태"]["rows"][0][0] == "band_hold"
     assert ["전일 변동성 σ(연율)", "40.0%"] in sections["기본 헤지 근거"]["rows"]
+
+
+def test_describe_includes_recent_h_chart(db_path):
+    conn = init_db(db_path)
+    conn.execute("INSERT INTO signals_daily (date, h_base, h_news, h, N_base, N_intraday) VALUES ('2026-12-10', 0.5, 0.0, 0.5, 50, 0)")
+    conn.execute("INSERT INTO signals_daily (date, h_base, h_news, h, N_base, N_intraday) VALUES ('2026-12-12', 0.1, 0.0, 0.1, 10, 0)")
+    conn.commit()
+    conn.close()
+    strategy, _ = load(db_path)
+    chart = strategy.describe(ctx(strategy, (9, 5)))["chart"]
+    assert chart["x"] == ["2026-12-10", "2026-12-11"]
+    assert [item["name"] for item in chart["series"]] == ["최종 h", "기본 목표비율 h_base", "뉴스 경보 h_news"]
+    assert chart["series"][0]["values"] == [0.5, 0.7]

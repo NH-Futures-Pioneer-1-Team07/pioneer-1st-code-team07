@@ -135,8 +135,16 @@ export interface JudgmentLevel {
   description: string;
 }
 
+/** 전략이 현재 판단 아래에 그리라고 내려주는 날짜별 추이. 값은 0~1 비율이고 비면 `null`이다. */
+export interface JudgmentChart {
+  title: string;
+  x: string[];
+  series: { name: string; values: (number | null)[] }[];
+}
+
 export interface Judgment {
   sections: JudgmentSection[];
+  chart?: JudgmentChart;
   levels?: JudgmentLevel[];
 }
 

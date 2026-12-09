@@ -2,7 +2,7 @@ from datetime import time
 from pathlib import Path
 
 from alt_hedge.config import load_config
-from alt_hedge.db import load_trade_signal
+from alt_hedge.db import load_recent_signals, load_trade_signal
 from strategy_base.interface import BaseStrategy
 from strategy_base.models import (
     Context,
@@ -16,6 +16,7 @@ from strategy_base.models import (
 
 BASE_PREFIX = "base-"
 ADD_PREFIX = "add-"
+CHART_DAYS = 60
 
 # alt_hedge `signals_daily.flags` 값의 화면 설명. 의미는 backend/alt_hedge/README.md의 flags 표를 따른다.
 FLAG_TEXT = {
@@ -74,8 +75,12 @@ class Strategy(BaseStrategy):
     def describe(self, ctx: Context):
         day = ctx.now.date().isoformat()
         signal = self._signal(day)
+        chart = self._chart(day)
         if signal is None:
-            return {"sections": [{"title": "헤지 신호", "headline": "오늘 신호 없음", "tone": "neutral", "rows": []}]}
+            return {
+                "sections": [{"title": "헤지 신호", "headline": "오늘 신호 없음", "tone": "neutral", "rows": []}],
+                **({"chart": chart} if chart else {}),
+            }
         cfg = load_config()
         pct = lambda value: "-" if value is None else f"{value * 100:.1f}%"  # noqa: E731
         num = lambda value: "-" if value is None else f"{value:.2f}"  # noqa: E731
@@ -136,7 +141,23 @@ class Strategy(BaseStrategy):
                     "tone": "neutral",
                     "rows": [[flag, FLAG_TEXT.get(flag, "설명 없음").format(band=pct(band))] for flag in flags],
                 },
-            ]
+            ],
+            **({"chart": chart} if chart else {}),
+        }
+
+    def _chart(self, day: str) -> dict | None:
+        """최근 거래일의 최종 h와 h를 정하는 두 비율(h_base·h_news) 추이. 저장된 신호가 없으면 `None`."""
+        rows = load_recent_signals(self._db_path or load_config()["db_path"], day, CHART_DAYS)
+        if not rows:
+            return None
+        return {
+            "title": f"최근 {len(rows)}거래일 헤지 비율 추이",
+            "x": [row["date"] for row in rows],
+            "series": [
+                {"name": "최종 h", "values": [row["h"] for row in rows]},
+                {"name": "기본 목표비율 h_base", "values": [row["h_base"] for row in rows]},
+                {"name": "뉴스 경보 h_news", "values": [row["h_news"] for row in rows]},
+            ],
         }
 
     # ---- 주문 만들기 ----

@@ -202,3 +202,18 @@ def load_trade_signal(db_path: str | Path, trade_date: str) -> dict | None:
     if row is None or row["N_base"] is None:
         return None
     return {**dict(row), "N_intraday": row["N_intraday"] or 0}
+
+
+def load_recent_signals(db_path: str | Path, end_date: str, limit: int = 60) -> list[dict]:
+    """`end_date`까지 저장된 최근 거래일 신호(날짜 오름차순). 비율 열이 없는 이전 스키마면 빈 목록."""
+    conn = connect(db_path)
+    try:
+        if not has_intraday_columns(conn):
+            return []
+        rows = conn.execute(
+            "SELECT date, h_base, h_news, h FROM signals_daily WHERE date <= ? ORDER BY date DESC LIMIT ?",
+            (end_date, limit),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(row) for row in reversed(rows)]
