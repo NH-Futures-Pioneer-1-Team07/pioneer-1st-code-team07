@@ -1,3 +1,4 @@
+import { weekOf } from "../../data/defaultStrategy";
 import styles from "./StrategySelect.module.css";
 
 export interface StrategyItem {
@@ -25,6 +26,7 @@ export default function StrategySelect({
       <div className={styles.list}>
         {items.map((item) => {
           const selected = item.id === selectedId;
+          const week = weekOf(item.id);
           return (
             <label
               key={item.id}
@@ -39,7 +41,8 @@ export default function StrategySelect({
               />
               <span className={styles.head}>
                 <span className={styles.led} aria-hidden="true" />
-                <strong>{item.name}</strong>
+                {week > 0 && <span className={styles.week}>{week}주차</span>}
+                <strong>{week > 0 ? item.name.replace(`${week}주차 `, "") : item.name}</strong>
               </span>
               {selected && (
                 <span className={styles.detail}>
