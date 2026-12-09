@@ -17,6 +17,17 @@ from strategy_base.models import (
 BASE_PREFIX = "base-"
 ADD_PREFIX = "add-"
 
+# alt_hedge `signals_daily.flags` 값의 화면 설명. 의미는 backend/alt_hedge/README.md의 flags 표를 따른다.
+FLAG_TEXT = {
+    "spot_missing": "직전 종가 없음 · 기본 보류, 추가 0",
+    "mkt_warmup": "변동성 미확정 · 기본 유지, 추가 0",
+    "gdelt_missing": "뉴스 미수집 · 경보 0",
+    "gdelt_zero": "뉴스 기사 0건",
+    "gdelt_na": "뉴스 경보 계산 불가 · 경보 0",
+    "cb_score_missing": "성명서 점수 없음 · 참고값 0",
+    "band_hold": "직전 대비 {band}p 미만 변화 · 기본 유지",
+}
+
 
 class Strategy(BaseStrategy):
     """삼성전자 동적 헤지. 현물 보유분은 전략 밖에 있고, 선물 매도 계약만 매매한다.
@@ -61,10 +72,21 @@ class Strategy(BaseStrategy):
         return StrategyOutput(orders=orders, decisions=[decision], state={**ctx.state, "entered": day})
 
     def describe(self, ctx: Context):
-        signal = self._signal(ctx.now.date().isoformat())
+        day = ctx.now.date().isoformat()
+        signal = self._signal(day)
         if signal is None:
             return {"sections": [{"title": "헤지 신호", "headline": "오늘 신호 없음", "tone": "neutral", "rows": []}]}
+        cfg = load_config()
         pct = lambda value: "-" if value is None else f"{value * 100:.1f}%"  # noqa: E731
+        num = lambda value: "-" if value is None else f"{value:.2f}"  # noqa: E731
+        threshold = cfg.get("gdelt_tone_threshold", 0.75)
+        band = cfg.get("rebalance_band", 0.10)
+        flags = [flag for flag in (signal.get("flags") or "").split(",") if flag]
+        base_held = sum(lot.quantity for lot in ctx.lots if lot.entry_id.startswith(BASE_PREFIX) and lot.side == Side.SELL)
+        add_held = sum(lot.quantity for lot in ctx.lots if lot.entry_id.startswith(ADD_PREFIX) and lot.side == Side.SELL)
+        gap = signal["N_base"] - base_held
+        alarm = signal["h_news"] is not None and signal["h_news"] > 0
+        entered = ctx.state.get("entered") == day
         return {
             "sections": [
                 {
@@ -77,7 +99,43 @@ class Strategy(BaseStrategy):
                         ["장중 추가 h_add", pct(signal["h_add"])],
                         ["최종 h", pct(signal["h"])],
                     ],
-                }
+                },
+                {
+                    "title": "기본 헤지 근거",
+                    "headline": f"1 - 목표 / 전일 = {pct(signal['h_base'])}",
+                    "tone": "neutral",
+                    "rows": [
+                        ["전일 변동성 σ(연율)", pct(signal["sigma_prev"])],
+                        ["목표 변동성 σ(연율)", pct(signal["sigma_target"])],
+                    ],
+                },
+                {
+                    "title": "뉴스 경보 근거",
+                    "headline": "경보 발동" if alarm else "경보 없음",
+                    "tone": "sell" if alarm else "neutral",
+                    "rows": [
+                        ["톤 급락 순위 p_T", num(signal["p_T"])],
+                        ["변동성 순위 p_V", num(signal["p_V"])],
+                        ["경보 기준(p_T 초과)", f"{threshold:.2f}"],
+                    ],
+                },
+                {
+                    "title": "보유 대비 목표",
+                    "headline": "조정 없음" if gap == 0 and add_held == signal["N_intraday"] else (f"기본 {gap:+d}계약 조정" if gap else "추가 계약 대기"),
+                    "tone": "neutral" if gap == 0 else ("sell" if gap > 0 else "buy"),
+                    "rows": [
+                        ["기본 보유 / 목표", f"{base_held} / {signal['N_base']}계약"],
+                        ["추가 보유 / 목표", f"{add_held} / {signal['N_intraday']}계약"],
+                        ["오늘 진입", "완료" if entered else "대기"],
+                        ["추가 계약 환매수", self.params["exit_time"]],
+                    ],
+                },
+                {
+                    "title": "신호 상태",
+                    "headline": "정상" if not flags else f"{len(flags)}개 표시",
+                    "tone": "neutral",
+                    "rows": [[flag, FLAG_TEXT.get(flag, "설명 없음").format(band=pct(band))] for flag in flags],
+                },
             ]
         }
 

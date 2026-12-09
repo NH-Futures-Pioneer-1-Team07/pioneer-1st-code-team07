@@ -104,3 +104,18 @@ def test_exit_time_covers_only_add_lot(db_path):
     lots = [Lot("base-2026-12-11", Side.SELL, 60, 100.0), Lot("add-2026-12-11", Side.SELL, 10, 100.0)]
     out = strategy.on_bar(ctx(strategy, (15, 20), lots=lots))
     assert [(o.side, o.quantity, o.entry_id) for o in out.orders] == [(Side.BUY, 10, "add-2026-12-11")]
+
+
+def test_describe_explains_basis_holdings_and_flags(db_path):
+    conn = init_db(db_path)
+    conn.execute("UPDATE signals_daily SET sigma_prev=0.4, sigma_target=0.16, p_T=0.9, p_V=0.8, flags='band_hold'")
+    conn.commit()
+    conn.close()
+    strategy, _ = load(db_path)
+    lots = [Lot("base-2026-12-10", Side.SELL, 50, 100.0)]
+    sections = {s["title"]: s for s in strategy.describe(ctx(strategy, (9, 5), lots=lots))["sections"]}
+    assert sections["뉴스 경보 근거"]["headline"] == "경보 발동"
+    assert ["기본 보유 / 목표", "50 / 60계약"] in sections["보유 대비 목표"]["rows"]
+    assert sections["보유 대비 목표"]["headline"] == "기본 +10계약 조정"
+    assert sections["신호 상태"]["rows"][0][0] == "band_hold"
+    assert ["전일 변동성 σ(연율)", "40.0%"] in sections["기본 헤지 근거"]["rows"]

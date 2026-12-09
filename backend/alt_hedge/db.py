@@ -193,7 +193,8 @@ def load_trade_signal(db_path: str | Path, trade_date: str) -> dict | None:
         if not has_intraday_columns(conn):
             return None
         row = conn.execute(
-            "SELECT date, h_base, h_news, h_add, h, N_base, N_intraday, flags FROM signals_daily WHERE date = ?",
+            "SELECT date, sigma_prev, sigma_target, h_base, p_T, p_V, h_news, h_add, h, N_base, N_intraday, flags "
+            "FROM signals_daily WHERE date = ?",
             (trade_date,),
         ).fetchone()
     finally:
