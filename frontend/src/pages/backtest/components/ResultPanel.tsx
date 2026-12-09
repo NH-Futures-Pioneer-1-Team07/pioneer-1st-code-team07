@@ -6,6 +6,8 @@ import { progressLabel, returnText, statusLabel } from "../../../data/backtestVi
 import { formatDateTime, instrumentLabel, signed } from "../../../data/tradingView";
 import styles from "./ResultPanel.module.css";
 
+const COMPARE_ORDER = ["no_hedge", "h_base_only", "strategy"];
+
 export default function ResultPanel({ ctl }: { ctl: BacktestController }) {
   const {
     startDate,
@@ -128,6 +130,47 @@ export default function ResultPanel({ ctl }: { ctl: BacktestController }) {
               )}
             </div>
           </div>
+          {result?.comparison && (
+            <div className={styles.compare}>
+              <h3>헤지 방식 비교</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>방식</th>
+                    <th>현물 손익</th>
+                    <th>선물 손익</th>
+                    <th>비용</th>
+                    <th>합계 손익 (현물+선물−비용)</th>
+                    <th>합계 수익률 (현물 평가액 기준)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {COMPARE_ORDER.flatMap((key) => {
+                    const row = result.comparison?.[key];
+                    if (!row) return [];
+                    const onSpot = result.spot_value ? row.net_pnl / result.spot_value : null;
+                    return [
+                      <tr key={key} data-current={key === "strategy" || undefined}>
+                        <td>{row.label}</td>
+                        <td className={row.spot_pnl === undefined ? "" : pnlClass(row.spot_pnl)}>
+                          {row.spot_pnl === undefined ? "—" : signed(row.spot_pnl, moneyIn(currency))}
+                        </td>
+                        <td className={row.fut_pnl === undefined ? "" : pnlClass(row.fut_pnl)}>
+                          {row.fut_pnl === undefined ? "—" : signed(row.fut_pnl, moneyIn(currency))}
+                        </td>
+                        <td>{formatMoney(row.fee, currency)}</td>
+                        <td className={pnlClass(row.net_pnl)}>{signed(row.net_pnl, moneyIn(currency))}</td>
+                        <td className={onSpot === null ? "" : pnlClass(onSpot)}>{onSpot === null ? "—" : returnText(onSpot)}</td>
+                      </tr>,
+                    ];
+                  })}
+                </tbody>
+              </table>
+              {result.spot_value ? (
+                <p>현물 평가액 기준: 시작 직전 종가 × 보유 주식 수 {formatMoney(result.spot_value, currency)}</p>
+              ) : null}
+            </div>
+          )}
           <div className={styles.chartHeading}>
             <h3>자산 변화</h3>
             <ul className={styles.chartLegend}>

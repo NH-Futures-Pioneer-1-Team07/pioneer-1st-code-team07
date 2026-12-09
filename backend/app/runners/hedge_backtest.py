@@ -1,6 +1,7 @@
 """7주차 삼성전자 동적 헤지 백테스트. `alt_hedge`가 저장한 일별 신호와 가격으로 계산하고, 결과를 다른 전략과 같은 실행 기록 형식으로 남긴다.
 
-- 손익은 현물 1,000주 보유 손익, 선물 매도 손익, 거래비용의 합이다. 초기자금은 이 합계의 기준 자금이다.
+- 결과(순손익·자산 곡선·낙폭·수익률)는 선물 계좌 기준이다. 초기자금은 선물 계좌 자금이고 순손익은 선물 매도 손익에서 거래비용을 뺀 값이다.
+- 현물 1,000주 보유 손익은 결과에 넣지 않고 `comparison`에서 현물 손익과 합계 손익으로 따로 보여준다.
 - 체결 모형은 `docs/strategies/week07_samsung_dynamic_hedge.md`를 따른다. 09:05에 시가로 기본 계약을 조정하고 추가 계약을 매도하며 15:20에 종가로 추가 계약을 환매수한다.
 """
 
@@ -73,7 +74,8 @@ def run(
         alt_backtest._check_saved_signals(conn, cfg, start_s, end_s)
         outcome = alt_backtest.run_backtest(conn, cfg, start_s, end_s)
         futures = alt_backtest._load_futures(conn, start_s, end_s)
-        spot = {day: (o, c) for day, o, c in alt_backtest._load_spot(conn, start_s, end_s)}
+        spot_rows = alt_backtest._load_spot(conn, start_s, end_s)
+        spot = {day: (o, c) for day, o, c in spot_rows}
     finally:
         conn.close()
     daily: pd.DataFrame = outcome["daily"]
@@ -145,7 +147,7 @@ def run(
             trades += 1
             wins, losses = wins + (gross - fee > 0), losses + (gross - fee <= 0)
         fee_total += float(row["cost"])
-        equity += float(row["total_pnl"])
+        equity += float(row["fut_pnl"]) - float(row["cost"])
         peak = max(peak, equity)
         max_dd, max_dd_rate = max(max_dd, peak - equity), max(max_dd_rate, (peak - equity) / peak if peak > 0 else 0.0)
         curve.append({"time": _at(day, CLOSE_CLOCK).isoformat(), "equity": equity})
@@ -158,7 +160,20 @@ def run(
             on_progress(index + 1, len(mine))
 
     net = equity - initial_capital
-    comparison = {}
+    # 현물 평가액은 시작 직전 거래일 종가 × 보유 주식 수이며, 수익률을 현물 기준으로 볼 때의 분모다.
+    before = [close for day, _, close in spot_rows if day < start_s]
+    spot_value = before[-1] * float(cfg.get("shares_held", 1000)) if before else None
+    total_net = float(mine["total_pnl"].sum())  # 현물 손익 + 선물 손익 - 비용
+    comparison = {
+        "strategy": {
+            "label": "현재 전략 (h_base + 뉴스 경보)",
+            "net_pnl": total_net,
+            "return_rate": total_net / initial_capital if initial_capital else None,
+            "fee": fee_total,
+            "spot_pnl": float(mine["spot_pnl"].sum()),
+            "fut_pnl": float(mine["fut_pnl"].sum()),
+        }
+    }
     for name in ("no_hedge", "h_base_only"):
         sub = daily[daily["strategy"] == name]
         total = float(sub["total_pnl"].sum())
@@ -167,6 +182,8 @@ def run(
             "net_pnl": total,
             "return_rate": total / initial_capital,
             "fee": float(sub["cost"].sum()),
+            "spot_pnl": float(sub["spot_pnl"].sum()),
+            "fut_pnl": float(sub["fut_pnl"].sum()),
         }
     return {
         "initial_capital": initial_capital,
@@ -184,5 +201,6 @@ def run(
         "bars": 0,
         "equity_curve": curve,
         "comparison": comparison,
-        "note": "순손익은 현물 보유 손익, 선물 매도 손익, 거래비용의 합이다. trade_count는 장중 추가 헤지의 왕복 건수다.",
+        "spot_value": spot_value,
+        "note": "순손익은 선물 매도 손익에서 거래비용을 뺀 선물 계좌 기준이다. 현물 손익을 더한 합계는 comparison에 있다. trade_count는 장중 추가 헤지의 왕복 건수다.",
     }

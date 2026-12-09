@@ -306,6 +306,13 @@ export interface BacktestResult {
   days: number;
   bars: number;
   equity_curve: { time: string; equity: number }[];
+  /** 같은 기간의 헤지 방식별 성과(7주차 동적 헤지만). 키는 `no_hedge`·`h_base_only`·`strategy`다. */
+  comparison?: Record<
+    string,
+    { label: string; net_pnl: number; return_rate: number | null; fee: number; spot_pnl?: number; fut_pnl?: number }
+  >;
+  /** 시작 직전 종가 기준 현물 평가액. 수익률을 현물 기준으로 보는 분모다. */
+  spot_value?: number | null;
   /** 기간의 일봉. 이 항목이 생기기 전에 실행한 기록에는 없다. */
   daily_bars?: DailyBar[];
 }

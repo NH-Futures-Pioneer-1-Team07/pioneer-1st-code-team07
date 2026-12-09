@@ -222,3 +222,41 @@
     flex-direction: column;
   }
 }
+
+.compare {
+  margin-top: 20px;
+}
+.compare h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+}
+.compare table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.compare th {
+  color: #9299a4;
+  font-weight: 400;
+  text-align: right;
+  padding: 6px 10px;
+}
+.compare td {
+  text-align: right;
+  padding: 8px 10px;
+  border-top: 1px solid #20242c;
+}
+.compare th:first-child,
+.compare td:first-child {
+  text-align: left;
+}
+.compare tr[data-current] td:first-child {
+  color: #ffb819;
+  font-weight: 600;
+}
+.compare p {
+  margin: 8px 0 0;
+  color: #9299a4;
+  font-size: 11px;
+}

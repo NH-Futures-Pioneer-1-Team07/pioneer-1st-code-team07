@@ -59,7 +59,15 @@ def test_run_records_fills_trade_and_result(cfg, tmp_path):
     assert result["days"] == 3
     assert result["trade_count"] == 1
     assert len(result["equity_curve"]) == 3
-    assert set(result["comparison"]) == {"no_hedge", "h_base_only"}
+    assert set(result["comparison"]) == {"no_hedge", "h_base_only", "strategy"}
+    strategy = result["comparison"]["strategy"]
+    assert result["net_pnl"] == pytest.approx(strategy["fut_pnl"] - strategy["fee"])  # 결과는 선물 계좌 기준
+    assert strategy["net_pnl"] == pytest.approx(strategy["spot_pnl"] + strategy["fut_pnl"] - strategy["fee"])
+    assert result["final_equity"] == pytest.approx(100_000_000 + result["net_pnl"])
+    for row in result["comparison"].values():
+        assert row["spot_pnl"] + row["fut_pnl"] - row["fee"] == pytest.approx(row["net_pnl"])
+    assert result["comparison"]["no_hedge"]["fut_pnl"] == 0
+    assert result["spot_value"] == 100 * 1000  # 시작 직전 거래일(12-04) 종가 × 보유 주식 수
     kinds = [line["kind"] for line in store.read_journal("week07_samsung_dynamic_hedge", "backtest", recorder.run_id, limit=1000).items]
     assert kinds.count("trade") == 1 and kinds.count("decision") == 3
 
