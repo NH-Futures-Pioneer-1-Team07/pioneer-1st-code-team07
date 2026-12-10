@@ -1,5 +1,6 @@
 """NH 종목 마스터에서 선물 종목을 찾는다. 옵션·스프레드는 다루지 않는다."""
 
+import re
 from dataclasses import asdict, dataclass
 from datetime import date
 from functools import lru_cache
@@ -36,7 +37,7 @@ def load_symbols() -> tuple[Symbol, ...]:
         for line in (MASTER_DIR / name).read_text(encoding="utf-8").splitlines():
             row = line.split(";")
             if len(row) > 11 and row[1] == "F":
-                label = " ".join(row[10].split())
+                label = re.sub(r"\s*\(\s*\d*\s*\)$", "", " ".join(row[10].split()))  # 끝의 승수 표기 "( 10)"는 뺀다
                 keywords = (_norm(label.split(" F ")[0]), _norm(row[11].split(" F ")[0]))
                 symbols.append(Symbol(row[8], label, "domestic", "", row[4], keywords))
     for name in OVERSEAS_FILES:

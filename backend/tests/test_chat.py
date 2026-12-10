@@ -60,3 +60,7 @@ def test_search_symbols_puts_nearest_contract_first():
     found = search_symbols("삼성전자", date(2026, 12, 7))
     assert found[0].code == "A116C000"
     assert search_symbols("zn", date(2026, 12, 7))[0].code == "ZNZ26"
+
+
+def test_domestic_symbol_name_drops_multiplier_suffix():
+    assert [s.name for s in search_symbols("A1171000", date(2026, 12, 10))] == ["삼성전자 F 202701"]
